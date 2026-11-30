@@ -99,7 +99,7 @@ nginx -t
 systemctl reload nginx
 
 echo "==> 5/6 HTTPS（有域名才签证书）"
-if [ -n "$DOMAIN" ] && [[ "$DOMAIN" == *.* ]]; then
+if [[ "$DOMAIN" == *.* && ! "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   apt-get install -y -qq certbot python3-certbot-nginx
   certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "admin@$DOMAIN" --redirect || \
     echo "!! 证书签发失败，先用 http 访问，确认域名解析与 80 端口已放行"
