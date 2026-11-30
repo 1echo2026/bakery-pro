@@ -247,6 +247,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (path === '/api/verify-password' || path === '/verify-password') {
+      const expect = CFG.UNLOCK_PASSWORD || '';
+      if (!expect) {
+        send(res, 500, { ok: false, error: '服务端未配置 UNLOCK_PASSWORD' });
+        return;
+      }
+      const pass = String((body && body.password) || '').trim();
+      if (pass === expect) send(res, 200, { ok: true });
+      else send(res, 200, { ok: false, error: '密码不正确' });
+      return;
+    }
+
     if (path === '/api/materials' || path === '/materials') {
       const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
       const key = CFG.DEEPSEEK_API_KEY || bearer;

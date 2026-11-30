@@ -31,6 +31,7 @@ if [ ! -f /etc/chongfen/env ]; then
   cat > /etc/chongfen/env <<'EOF'
 # 服务端配置，改完 restart 生效：systemctl restart chongfen
 DEEPSEEK_API_KEY=
+UNLOCK_PASSWORD=
 DEFAULT_MODEL=deepseek-chat
 AUDIT_START=
 AUDIT_END=
