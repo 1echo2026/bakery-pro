@@ -21,7 +21,7 @@ node -v
 echo "==> 2/6 准备目录"
 mkdir -p "$APP_DIR" /etc/chongfen
 cp -f chongfen-server.mjs "$APP_DIR"/
-if [ ! -d "$SITE_DIR/.git" ]; then
+if [ ! -f "$SITE_DIR/index.html" ]; then
   rm -rf "$SITE_DIR"
   git clone --depth 1 https://github.com/1echo2026/bakery-pro.git "$SITE_DIR" ||
     (apt-get install -y -qq git && git clone --depth 1 https://github.com/1echo2026/bakery-pro.git "$SITE_DIR")

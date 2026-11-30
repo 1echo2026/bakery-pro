@@ -248,15 +248,17 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (path === '/api/materials' || path === '/materials') {
-      if (!CFG.DEEPSEEK_API_KEY) {
-        send(res, 500, { ok: false, error: '服务端未配置 DEEPSEEK_API_KEY' });
+      const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+      const key = CFG.DEEPSEEK_API_KEY || bearer;
+      if (!key) {
+        send(res, 500, { ok: false, error: '没有可用的 DeepSeek Key：服务端未配置，请求头也没带' });
         return;
       }
       const upstream = await fetch(DEEPSEEK_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${CFG.DEEPSEEK_API_KEY}`,
+          Authorization: `Bearer ${key}`,
         },
         body: JSON.stringify({
           model: body.model || CFG.DEFAULT_MODEL || 'deepseek-chat',
