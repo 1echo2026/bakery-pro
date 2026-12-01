@@ -295,6 +295,8 @@ function autoFill(){
   plan.picks = PQ().buildPool(DATA.items, plan.anchorSet, {target});
   save(); render();
   $('poolTable').scrollIntoView({behavior:'smooth', block:'center'});
+  // 配池完成 → 询问是否同步下发到抽奖工具
+  setTimeout(() => { if (confirm('配池完成，是否把这份奖池下发到抽奖工具？')) openWm(); }, 260);
 }
 
 function swapTier(t){
@@ -837,11 +839,34 @@ function wmRender() {
   if (blind) box.innerHTML += `<div style="margin-top:4px"><b>金穗盲盒</b>：${blind.name}（线下发，不进转盘）</div>`;
 }
 
-function openWm() {
+function wmFmt(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+async function openWm() {
   if (!Object.values(plan.picks || {}).some((a) => (a || []).length)) { alert('先点「一键配池」'); return; }
-  document.getElementById('wmPeriod').value = document.getElementById('period').value || plan.period || '';
-  document.getElementById('wmStart').value = document.getElementById('start').value || '';
-  document.getElementById('wmEnd').value = document.getElementById('end').value || '';
+  const periodEl = document.getElementById('wmPeriod');
+  const startEl = document.getElementById('wmStart');
+  const endEl = document.getElementById('wmEnd');
+  periodEl.value = document.getElementById('period').value || plan.period || '';
+  startEl.value = document.getElementById('start').value || '';
+  endEl.value = document.getElementById('end').value || '';
+
+  // 按上一期结束日顺延：新一期从上一期结束次日起 7 天
+  try {
+    const res = await fetch(WM_API + '/api/activity', { cache: 'no-store' });
+    const j = await res.json();
+    const cfg = j && j.config;
+    if (cfg && cfg.end) {
+      const prevEnd = new Date(String(cfg.end).slice(0, 10) + 'T12:00:00+08:00');
+      const s0 = new Date(prevEnd.getTime() + 86400000);
+      const e0 = new Date(s0.getTime() + 6 * 86400000);
+      if (!startEl.value) startEl.value = wmFmt(s0);
+      if (!endEl.value) endEl.value = wmFmt(e0);
+      if (!periodEl.value) periodEl.value = String(Number(cfg.period || 0) + 1 || '');
+    }
+  } catch (e) { /* https 页面会拦 http，忽略 */ }
   document.getElementById('wmKey').value = localStorage.getItem('bakery:unlock') || '';
   const warn = document.getElementById('wheelWarn');
   if (location.protocol === 'https:') {
