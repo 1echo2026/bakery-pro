@@ -19,13 +19,16 @@
     b:   { 巅峰1: 150, 巅峰2: 110, 巅峰3: 90, 巅峰4: 70, 进阶1: 85, 进阶2: 60, 进阶3: 45, 进阶4: 25, 金穗盲盒: 70 },
   };
 
+  // 金穗盲盒不定单点锚点，按 40–70 元区间配（上界 70 计入预算）
+  const BLIND_MIN = 40;
+
   // 期次越近越不该在下期重复上架：93 期刚发过，尽量避开
   const RECENT = { '93期': 0.20, '92期': 0.04, '91期': 0.01 };
 
   function candidates(items, anchor, used, opt) {
     const ideal = anchor * opt.target;
     return items
-      .filter(it => it.price != null && it.price <= anchor && !used.has(it.id) && !used.has(it.name))
+      .filter(it => it.price != null && it.price <= anchor && it.price >= (opt.minPrice || 0) && !used.has(it.id) && !used.has(it.name))
       .filter(it => !opt.excludeRecent || it.period !== '93期')
       .map(it => ({
         it,
@@ -63,7 +66,7 @@
       .sort((a, b) => a.n - b.n);
     order.forEach(({ s }) => { filled[s.tier] = pickFor(items, anchors[s.tier], used, opt, opt.perTier); });
 
-    filled['金穗盲盒'] = pickFor(items, anchors['金穗盲盒'], used, opt, opt.perTier);
+    filled['金穗盲盒'] = pickFor(items, anchors['金穗盲盒'], used, Object.assign({}, opt, { minPrice: BLIND_MIN }), opt.perTier);
     return filled;
   }
 
@@ -88,12 +91,13 @@
     const bMain = blindIds.length ? byId(blindIds[0]) : null;
     const bAlt = blindIds.length > 1 ? byId(blindIds[1]) : null;
     const blind = {
-      ...BLIND, anchor: anchors['金穗盲盒'], main: bMain, alt: bAlt,
+      ...BLIND, anchor: anchors['金穗盲盒'], anchorLabel: `${BLIND_MIN}–${anchors['金穗盲盒']}`, main: bMain, alt: bAlt,
       expect: bMain ? bMain.price * BLIND.qty : 0,
       worst: Math.max(bMain ? bMain.price : 0, bAlt ? bAlt.price : 0) * BLIND.qty,
       face: 0,
       gap: bMain ? anchors['金穗盲盒'] - bMain.price : null,
       rate: bMain ? bMain.price / anchors['金穗盲盒'] : null,
+      minPrice: BLIND_MIN,
     };
     const all = rows.concat([blind]);
     const expect = all.reduce((s, r) => s + r.expect, 0);
@@ -126,7 +130,7 @@
     return candidates(items, anchor, used, o);
   }
 
-  const API = { STRUCT, BLIND, ANCHORS, buildPool, summarize, costRows, candidatesFor, RECENT };
+  const API = { STRUCT, BLIND, ANCHORS, BLIND_MIN, buildPool, summarize, costRows, candidatesFor, RECENT };
   root.SELECTION_POOL = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);
