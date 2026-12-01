@@ -11,5 +11,30 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      /* 侧边栏补一个「选品库」入口（工作台为打包产物，无源码，故在入口页注入） */
+      (function () {
+        var ICON = '<svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"><rect x="44" y="56" width="168" height="144" rx="18"></rect><path d="M44,120h168M92,56v64M164,120v80"></path></svg>';
+        function inject() {
+          var nav = document.querySelector('nav.side');
+          if (!nav) return false;
+          if (nav.querySelector('a[data-entry="selection"]')) return true;
+          var ref = nav.querySelector('a');
+          if (!ref) return false;
+          var a = ref.cloneNode(true);
+          a.setAttribute('data-entry', 'selection');
+          a.setAttribute('href', '/selection/');
+          a.setAttribute('title', '选品库 · 原料货架');
+          a.className = '';
+          a.innerHTML = ICON + '<span class="label">选品库</span>';
+          if (ref.nextSibling) { nav.insertBefore(a, ref.nextSibling); } else { nav.appendChild(a); }
+          return true;
+        }
+        inject();
+        document.addEventListener('DOMContentLoaded', inject);
+        window.addEventListener('load', inject);
+        setInterval(inject, 900);
+      })();
+    </script>
   </body>
 </html>
