@@ -822,7 +822,7 @@ function wmConfig() {
   const peakPrizes = ['巅峰1','巅峰2','巅峰3','巅峰4'].map((t) => {
     const it = itemsOf(t)[0];
     if (!it) return null;
-    return { id: String(it.id), name: it.name, grade: t, prob: WM_PROB[t], stock: WM_QTY[t], price: it.price || 0 };
+    return { id: String(it.id), name: it.name, grade: t, prob: WM_PROB[t], stock: WM_QTY[t], price: it.price || 0, img: it.img || '' };
   }).filter(Boolean);
 
   const prizes = [];
@@ -831,7 +831,7 @@ function wmConfig() {
     if (!list.length) return;
     const each = Math.max(1, Math.round(WM_QTY[t] / list.length));
     const per = +(WM_PROB[t] / list.length).toFixed(2);
-    list.forEach((it) => prizes.push({ id: String(it.id), name: it.name, grade: t, prob: per, stock: each, price: it.price || 0 }));
+    list.forEach((it) => prizes.push({ id: String(it.id), name: it.name, grade: t, prob: per, stock: each, price: it.price || 0, img: it.img || '' }));
   });
 
   return {
