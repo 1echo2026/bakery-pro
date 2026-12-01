@@ -104,6 +104,20 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
   .filters{grid-template-columns:1fr}
   .ptable{font-size:12px}
 }
+
+/* 下发奖池弹窗 */
+.wm-mask{position:fixed;inset:0;background:rgba(60,40,30,.35);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;z-index:60}
+.wm-mask.on{display:flex}
+.wm-box{background:#fff;border-radius:16px;width:520px;max-width:92vw;box-shadow:0 20px 60px rgba(90,50,30,.25);padding:20px 22px}
+.wm-box h3{margin:0 0 4px;font-size:17px}
+.wm-box .wm-sub{color:var(--ink-3);font-size:12.5px;margin-bottom:14px}
+.wm-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.wm-grid .field{width:auto}
+.wm-note{font-size:12px;color:var(--ink-2);background:#FFF4EC;border:1px solid #F5D8C6;border-radius:9px;padding:8px 10px;margin:8px 0}
+.wm-warn{background:#FDEDE9;border-color:#F3C3B6;color:#9A3412}
+.wm-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px;flex-wrap:wrap}
+.wm-sum{max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;color:var(--ink-2);margin-top:6px}
+
 </style>
 </head>
 <body>
@@ -152,6 +166,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
         </div>
         <button class="btn btn-primary" onclick="autoFill()">一键配池</button>
         <button class="btn" onclick="copyCostRows()">复制成本表行（C 列）</button>
+        <button class="btn btn-primary" onclick="openWm()">🎡 下发到抽奖</button>
       </div>
     </div>
     <div id="poolTable"><div class="empty" style="padding:26px">还没配池 · 点右上「一键配池」，按 130 件 + 盲盒 5 件自动排档</div></div>
@@ -466,5 +481,158 @@ fetch('./data.json', {cache:'no-store'}).then(r => r.json()).then(d => {
   render();
 }).catch(e => { $('grid').innerHTML = '<div class="empty">数据加载失败：' + e.message + '</div>'; });
 </script>
+
+<div class="wm-mask" id="wheelMask">
+  <div class="wm-box">
+    <h3>⚙️ 下发奖池到抽奖工具</h3>
+    <div class="wm-sub">按当前配池结果生成本期抽奖奖池，下发后群里就能抽</div>
+    <div id="wheelWarn"></div>
+    <div class="wm-grid">
+      <div class="field"><label>期数</label><input type="text" id="wmPeriod" placeholder="97"></div>
+      <div class="field"><label>每号可中次数</label><input type="text" id="wmMax" value="1"></div>
+      <div class="field"><label>开始日期</label><input type="text" id="wmStart" placeholder="12.15"></div>
+      <div class="field"><label>结束日期</label><input type="text" id="wmEnd" placeholder="12.21"></div>
+      <div class="field"><label>进阶门槛（元）</label><input type="text" id="wmMin" value="999"></div>
+      <div class="field"><label>巅峰门槛（元）</label><input type="text" id="wmPeak" value="20000"></div>
+    </div>
+    <div class="field"><label>工作台解锁密码</label><input type="text" id="wmKey" placeholder="用于下发校验"></div>
+    <div class="wm-sum" id="wmSum"></div>
+    <div class="wm-actions">
+      <button class="btn" onclick="closeWm()">取消</button>
+      <button class="btn" onclick="wmCopyJson()">复制 JSON</button>
+      <button class="btn btn-primary" id="wmGo" onclick="wmPush()">确认下发</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const WM_PROB = { 巅峰1: 5, 巅峰2: 10, 巅峰3: 15, 巅峰4: 20, 进阶1: 4, 进阶2: 6, 进阶3: 8, 进阶4: 12 };
+const WM_QTY  = { 巅峰1: 1, 巅峰2: 6, 巅峰3: 8, 巅峰4: 15, 进阶1: 15, 进阶2: 20, 进阶3: 30, 进阶4: 35, 金穗盲盒: 5 };
+const WM_API  = 'http://47.93.143.106';
+
+function wmDay(v, fallback) {
+  const t = String(v || '').trim();
+  if (!t) return fallback;
+  const y = new Date().getFullYear();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${String(m[2]).padStart(2,'0')}-${String(m[3]).padStart(2,'0')}`;
+  m = t.match(/^(\d{1,2})[.\/月](\d{1,2})/);
+  if (m) return `${y}-${String(m[1]).padStart(2,'0')}-${String(m[2]).padStart(2,'0')}`;
+  return fallback;
+}
+
+function wmConfig() {
+  const today = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const t0 = `${today.getFullYear()}-${p2(today.getMonth()+1)}-${p2(today.getDate())}`;
+  const d7 = new Date(today.getTime() + 6 * 86400000);
+  const t1 = `${d7.getFullYear()}-${p2(d7.getMonth()+1)}-${p2(d7.getDate())}`;
+  const start = wmDay(document.getElementById('wmStart').value, t0);
+  const end = wmDay(document.getElementById('wmEnd').value, t1);
+  const period = String(document.getElementById('wmPeriod').value || plan.period || '').trim();
+  if (!period) return null;
+
+  const peakPrizes = ['巅峰1','巅峰2','巅峰3','巅峰4'].map((t) => {
+    const it = itemsOf(t)[0];
+    if (!it) return null;
+    return { id: String(it.id), name: it.name, grade: t, prob: WM_PROB[t], stock: WM_QTY[t], price: it.price || 0 };
+  }).filter(Boolean);
+
+  const prizes = [];
+  ['进阶1','进阶2','进阶3','进阶4'].forEach((t) => {
+    const list = itemsOf(t);
+    if (!list.length) return;
+    const each = Math.max(1, Math.round(WM_QTY[t] / list.length));
+    const per = +(WM_PROB[t] / list.length).toFixed(2);
+    list.forEach((it) => prizes.push({ id: String(it.id), name: it.name, grade: t, prob: per, stock: each, price: it.price || 0 }));
+  });
+
+  return {
+    period,
+    start: `${start}T00:00:00+08:00`,
+    end: `${end}T23:59:00+08:00`,
+    minAmount: Number(document.getElementById('wmMin').value) || 999,
+    peakAmount: Number(document.getElementById('wmPeak').value) || 20000,
+    maxDraws: Number(document.getElementById('wmMax').value) || 1,
+    poolName: '进阶奖池',
+    peakPoolName: '巅峰奖池',
+    prizes,
+    peakPrizes,
+  };
+}
+
+function wmRender() {
+  const cfg = wmConfig();
+  const box = document.getElementById('wmSum');
+  if (!cfg) { box.textContent = '先填期数'; return; }
+  const peak = cfg.peakPrizes.map((p) => `巅峰${p.grade.replace('巅峰','')} ${p.name} ¥${p.price} ×${p.stock}`).join('；');
+  const adv = cfg.prizes.map((p) => `${p.grade} ${p.name} ¥${p.price} ×${p.stock}`).join('；');
+  box.innerHTML = `<div><b>巅峰池</b>：${peak || '未配'}</div><div style="margin-top:4px"><b>进阶池</b>：${adv || '未配'}</div>`;
+  const blind = itemsOf('金穗盲盒')[0];
+  if (blind) box.innerHTML += `<div style="margin-top:4px"><b>金穗盲盒</b>：${blind.name}（线下发，不进转盘）</div>`;
+}
+
+function openWm() {
+  if (!Object.values(plan.picks || {}).some((a) => (a || []).length)) { alert('先点「一键配池」'); return; }
+  document.getElementById('wmPeriod').value = document.getElementById('period').value || plan.period || '';
+  document.getElementById('wmStart').value = document.getElementById('start').value || '';
+  document.getElementById('wmEnd').value = document.getElementById('end').value || '';
+  document.getElementById('wmKey').value = localStorage.getItem('bakery:unlock') || '';
+  const warn = document.getElementById('wheelWarn');
+  if (location.protocol === 'https:') {
+    warn.innerHTML = '<div class="wm-note wm-warn">当前是 https 页面，浏览器会拦掉对 http 接口的请求。请打开 <a href="http://47.93.143.106/selection/" target="_blank">http://47.93.143.106/selection/</a> 后下发，或点「复制 JSON」粘到工作台下发。</div>';
+    document.getElementById('wmGo').disabled = true;
+    document.getElementById('wmGo').style.opacity = .5;
+  } else {
+    warn.innerHTML = '<div class="wm-note">下发后抽奖链接自动带本期期数；活动结束当晚服务端自动审核名单。</div>';
+    document.getElementById('wmGo').disabled = false;
+    document.getElementById('wmGo').style.opacity = 1;
+  }
+  document.getElementById('wheelMask').classList.add('on');
+  wmRender();
+  ['wmPeriod','wmStart','wmEnd','wmMin','wmPeak','wmMax'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.oninput = wmRender;
+  });
+}
+
+function closeWm() { document.getElementById('wheelMask').classList.remove('on'); }
+
+function wmCopyJson() {
+  const cfg = wmConfig();
+  if (!cfg) { alert('先填期数'); return; }
+  const text = JSON.stringify({ config: cfg }, null, 2);
+  navigator.clipboard.writeText(text).then(() => alert('已复制，粘到工作台「下发奖池」即可')).catch(() => {
+    prompt('复制这段内容', text);
+  });
+}
+
+async function wmPush() {
+  const cfg = wmConfig();
+  if (!cfg) { alert('先填期数'); return; }
+  const key = String(document.getElementById('wmKey').value || '').trim();
+  if (!key) { alert('填工作台解锁密码'); return; }
+  localStorage.setItem('bakery:unlock', key);
+  const btn = document.getElementById('wmGo');
+  btn.disabled = true; btn.textContent = '下发中…';
+  try {
+    const res = await fetch(WM_API + '/api/activity', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': key },
+      body: JSON.stringify({ config: cfg }),
+    });
+    const j = await res.json();
+    if (!res.ok || !j.ok) throw new Error(j.error || ('HTTP ' + res.status));
+    closeWm();
+    alert('第 ' + cfg.period + ' 期奖池已下发\n抽奖链接：' + WM_API + '/wheel/?p=' + cfg.period);
+    window.open(WM_API + '/wheel/?p=' + cfg.period, '_blank');
+  } catch (e) {
+    alert('下发失败：' + (e.message || e) + '\n检查密码，或服务器是否可达');
+  } finally {
+    btn.disabled = false; btn.textContent = '确认下发';
+  }
+}
+</script>
+
 </body>
 </html>
