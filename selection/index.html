@@ -133,13 +133,13 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
     <div class="sect-head">
       <div>
         <b>⚡ 一键配池</b>
-        <div class="sub">按成本表结构：巅峰 1/6/8/15 件（33%）· 进阶 15/20/30/35 件（100%）· 金穗盲盒 5 件，每档自带二选一</div>
+        <div class="sub">按成本表结构：巅峰 1/6/8/15 件（33%）· 进阶 15/20/30/35 件（100%）· 金穗盲盒 5 件（锚点 40–70 元区间），每档自带二选一</div>
       </div>
       <div class="sect-tools">
         <div class="field" style="width:170px"><label>锚点口径</label>
           <select id="anchorSet">
-            <option value="cur">现行 150/110/80/70｜80/60/30/20</option>
-            <option value="b">方案B 150/110/90/70｜85/60/45/25</option>
+            <option value="b" selected>方案B 150/110/90/70｜85/60/45/25 · 盲盒 40–70</option>
+            <option value="cur">现行（旧）150/110/80/70｜80/60/30/20</option>
           </select>
         </div>
         <div class="field" style="width:130px"><label>目标成本率</label>
@@ -194,22 +194,23 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
 <script src="./pool.js"></script>
 <script>
 const TIERS = ['巅峰1','巅峰2','巅峰3','巅峰4','进阶1','进阶2','进阶3','进阶4'];
-let ANCHOR = {巅峰1:150,巅峰2:110,巅峰3:80,巅峰4:70,进阶1:80,进阶2:60,进阶3:30,进阶4:20,金穗盲盒:70};
+let ANCHOR = {巅峰1:150,巅峰2:110,巅峰3:90,巅峰4:70,进阶1:85,进阶2:60,进阶3:45,进阶4:25,金穗盲盒:70};
 const POOL_OF = t => t.startsWith('巅峰') ? '巅峰奖池' : t.startsWith('进阶') ? '进阶奖池' : '金穗盲盒';
-const LS = 'bakery_selection_plan_v2';
+const LS = 'bakery_selection_plan_v3';
 const PQ = () => window.SELECTION_POOL;
 
 let DATA = {items:[],tiers:ANCHOR};
-let plan = {period:'',start:'',end:'',anchorSet:'cur',picks:{巅峰1:[],巅峰2:[],巅峰3:[],巅峰4:[],进阶1:[],进阶2:[],进阶3:[],进阶4:[],'金穗盲盒':[]}};
+let plan = {period:'',start:'',end:'',anchorSet:'b',picks:{巅峰1:[],巅峰2:[],巅峰3:[],巅峰4:[],进阶1:[],进阶2:[],进阶3:[],进阶4:[],'金穗盲盒':[]}};
 let activeTier = '巅峰2';
 let drift = 40;
 
 const $ = id => document.getElementById(id);
 const money = n => n == null ? '-' : '¥' + Number(n).toFixed(2).replace(/\.00$/,'');
+const anchorLabel = t => t === '金穗盲盒' ? `40–${ANCHOR[t]}` : String(ANCHOR[t]);
 
 function load(){
   try{ const s = localStorage.getItem(LS); if(s) plan = Object.assign(plan, JSON.parse(s)); }catch(e){}
-  applyAnchorSet(plan.anchorSet || 'cur');
+  applyAnchorSet(plan.anchorSet || 'b');
 }
 function save(){ try{ localStorage.setItem(LS, JSON.stringify(plan)); }catch(e){} }
 function applyAnchorSet(key){
@@ -249,7 +250,7 @@ function swapTier(t){
   }));
   const anchor = ANCHOR[t];
   const target = parseFloat($('targetRate').value) || 0.88;
-  const list = PQ().candidatesFor(DATA.items, anchor, used, {target});
+  const list = PQ().candidatesFor(DATA.items, anchor, used, {target, minPrice: t === '金穗盲盒' ? PQ().BLIND_MIN : 0});
   if(!list.length){ alert('这个档位没有别的候选了，放宽价差或手动挑'); return; }
   const keep = (plan.picks[t] || [])[1] || null;
   plan.picks[t] = [list[0].id, keep].filter(Boolean);
@@ -265,7 +266,7 @@ function render(){
     const el = document.createElement('div');
     el.className = 'tier' + (activeTier===t?' active':'') + (its.length?' filled':'');
     el.onclick = () => { activeTier = t; render(); };
-    el.innerHTML = `<div class="t"><span>${t}</span><span>锚点 ${ANCHOR[t]} · ${qtyOf(t)} 件</span></div>
+    el.innerHTML = `<div class="t"><span>${t}</span><span>锚点 ${anchorLabel(t)} · ${qtyOf(t)} 件</span></div>
       <div class="p">${its.length ? its.map(i=>i.name).join(' / ') : '空 · 点击后在下方挑'}</div>
       <div class="c">${its.length ? its.length+' 件候选' : '—'}</div>`;
     tiers.appendChild(el);
@@ -295,7 +296,7 @@ function render(){
   $('sumPicked').textContent = '已组单 ' + count + ' 件';
   $('sumCost').textContent = `采购成本 ${money(cost)} · 锚点预算 ${money(budget)} · 成本率 ${(rate*100).toFixed(0)}%`;
   $('tip').innerHTML = '点卡片「加入」归入当前档位：<b>' + activeTier + '</b>' +
-    (ANCHOR[activeTier] ? `（锚点 ${ANCHOR[activeTier]} 元）` : '');
+    (ANCHOR[activeTier] ? `（锚点 ${anchorLabel(activeTier)} 元）` : '');
   $('driftTxt').textContent = drift;
 
   renderPoolTable();
@@ -314,7 +315,7 @@ function renderPoolTable(){
     const cls = r.rate != null && r.rate > 0.95 ? 'bad' : 'ok';
     return `<tr>
       <td>${r.tier === '金穗盲盒' ? '盲盒' : r.tier.replace(/巅峰|进阶/,'')}</td>
-      <td>${r.award}${r.anchor ? '（'+r.anchor+'）' : ''}</td>
+      <td>${r.award}${(r.anchorLabel || r.anchor) ? '（'+(r.anchorLabel || r.anchor)+'）' : ''}</td>
       <td class="main-n">${r.main ? r.main.name : '<span class="bad">缺货</span>'}</td>
       <td class="num">${r.main ? '¥'+r.main.price.toFixed(2) : '-'}</td>
       <td class="alt-n">${r.alt ? r.alt.name : '—'}</td>
@@ -387,7 +388,7 @@ function renderGrid(){
           <span class="tag o">${it.grade || it.pool}</span>
           ${gapTag}
         </div>
-        <div class="price">${money(it.price)}</div>
+        <div class="price">${money(it.price)}<small>锚点 ${anchor ? anchorLabel(activeTier) : (it.grade ? anchorLabel(it.grade) : '-')}</small></div>
       </div>
       <button class="btn btn-sm ${t?'':'btn-primary'}" onclick="toggle(${it.id},'${activeTier}')">${t?'已入 '+t+' ✕':'加入'}</button>
     </div>`;
@@ -401,7 +402,7 @@ function listText(){
   lines.push(`${per}宠粉活动选品清单 ${range}`.trim());
   TIERS.forEach(t => {
     const its = itemsOf(t); if(!its.length) return;
-    lines.push(`${POOL_OF(t)} · ${t}（锚点 ${ANCHOR[t]} 元 · ${qtyOf(t)} 件）`);
+    lines.push(`${POOL_OF(t)} · ${t}（锚点 ${anchorLabel(t)} 元 · ${qtyOf(t)} 件）`);
     its.forEach((it,i) => lines.push(`  ${i+1}. ${it.name}　采购价 ${money(it.price)}　（${it.period}）`));
   });
   const b = itemsOf('金穗盲盒');
