@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>选品库 · 面包烘焙坊</title>
+<link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+<style>
+:root{
+  --paper:#FFF7F2; --card:#FFFFFF; --line:#F0E2D8; --line-strong:#E6D2C3;
+  --ink:#3B322C; --ink-2:#6B5B50; --ink-3:#9A8880;
+  --accent:#C2410C; --accent-soft:#FDEEE6; --accent-2:#E8763F;
+  --green:#5C8A3C; --green-soft:#EFF5E8;
+  --shadow:0 2px 6px rgba(120,80,50,.06), 0 10px 24px rgba(120,80,50,.08);
+  --radius:14px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:14px;line-height:1.6;}
+a{color:var(--accent);text-decoration:none}
+.topbar{position:sticky;top:0;z-index:20;background:rgba(255,247,242,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.topbar-inner{max-width:1180px;margin:0 auto;padding:0 20px;height:58px;display:flex;align-items:center;gap:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--ink)}
+.brand-mark{width:30px;height:30px;border-radius:10px;background:var(--accent-soft);display:inline-flex;align-items:center;justify-content:center;font-size:17px}
+.brand small{display:block;font-weight:400;color:var(--ink-3);font-size:11.5px;letter-spacing:.4px;margin-top:-2px}
+.spacer{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:9px;border:1px solid var(--line-strong);
+  background:var(--card);color:var(--ink-2);font-size:13px;cursor:pointer;font-family:inherit;transition:.15s}
+.btn:hover{background:#FFFDFB;border-color:var(--accent-2);color:var(--ink)}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn-primary:hover{background:#A9350A;border-color:#A9350A;color:#fff}
+.btn-sm{padding:4px 10px;font-size:12px;border-radius:8px}
+main{max-width:1180px;margin:0 auto;padding:24px 20px 120px}
+.page-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:22px;margin:0}
+h1 em{font-style:normal;color:var(--accent)}
+.sub{color:var(--ink-3);font-size:13px;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.card-body{padding:16px 18px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:5px;flex:0 0 auto}
+.field label{font-size:12px;color:var(--ink-3)}
+input[type=text],input[type=number],select{width:100%;padding:8px 11px;border:1px solid var(--line-strong);border-radius:9px;
+  font-size:13px;font-family:inherit;color:var(--ink);background:#FFFDFB}
+input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 0 0 3px rgba(232,118,63,.12)}
+.tiers{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0 10px}
+.tier{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 13px;cursor:pointer;transition:.15s;min-height:86px}
+.tier:hover{border-color:var(--accent-2)}
+.tier.active{border-color:var(--accent);background:var(--accent-soft)}
+.tier.filled{border-left:3px solid var(--green)}
+.tier .t{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;font-size:13.5px}
+.tier .t span{font-weight:400;font-size:11.5px;color:var(--ink-3)}
+.tier .p{font-size:12px;color:var(--ink-2);margin-top:7px;line-height:1.5}
+.tier .c{font-size:11px;color:var(--ink-3);margin-top:3px}
+.blind{display:flex;align-items:center;gap:10px;margin-bottom:14px;font-size:12.5px;color:var(--ink-2)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow)}
+.kpi b{display:block;font-size:12.5px;color:var(--ink-3);font-weight:400;margin-bottom:4px}
+.kpi u{display:block;font-size:20px;font-weight:700;text-decoration:none}
+.kpi i{display:block;font-style:normal;font-size:11.5px;color:var(--ink-3);margin-top:2px}
+.filters{display:grid;grid-template-columns:280px 150px 1fr;gap:12px;align-items:center;margin-bottom:16px}
+.chk{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-2)}
+.tip{grid-column:1/-1;font-size:12px;color:var(--ink-3)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;
+  box-shadow:var(--shadow);display:flex;flex-direction:column}
+.item.picked{border-color:var(--green);box-shadow:0 0 0 2px rgba(92,138,60,.14)}
+.thumb{height:132px;background:#FFFCFA;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line)}
+.thumb img{max-width:100%;max-height:132px;object-fit:contain}
+.body{padding:10px 12px 6px;flex:1}
+.nm{font-size:13.5px;font-weight:600;line-height:1.4;min-height:38px}
+.meta{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 5px}
+.tag{font-size:11px;padding:2px 8px;border-radius:20px;background:#F7F1EC;color:var(--ink-2)}
+.tag.g{background:var(--green-soft);color:var(--green)}
+.tag.o{background:var(--accent-soft);color:var(--accent)}
+.price{font-size:15px;font-weight:700;color:var(--accent)}
+.price small{font-size:11.5px;color:var(--ink-3);font-weight:400;margin-left:6px}
+.item .btn{margin:0 12px 12px}
+.empty{padding:50px;text-align:center;color:var(--ink-3)}
+.bottom{position:fixed;left:0;right:0;bottom:0;background:rgba(255,247,242,.96);backdrop-filter:blur(10px);
+  border-top:1px solid var(--line-strong);padding:10px 20px;z-index:30}
+.bottom-inner{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.bottom b{font-size:15px}
+@media(max-width:900px){
+  .tiers{grid-template-columns:repeat(2,1fr)}
+  .filters{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark">🍞</span>
+      <span>选品库<small>面包烘焙坊 · 原料货架</small></span>
+    </div>
+    <div class="spacer"></div>
+    <button class="btn btn-sm" onclick="copyList()">复制清单</button>
+    <button class="btn btn-sm" onclick="exportCSV()">导出 CSV</button>
+    <a class="btn btn-sm" href="../index.html">← 返回工作台</a>
+  </div>
+</header>
+
+<main>
+  <div class="page-head">
+    <div>
+      <h1>原料货架 · <em>选品库</em></h1>
+      <div class="sub" id="sub">90–93 期真实选品，按档位锚点价匹配，点一下归入本期配方</div>
+    </div>
+  </div>
+
+  <div class="card"><div class="card-body row">
+    <div class="field" style="width:110px"><label>期数</label><input type="text" id="period" placeholder="95"></div>
+    <div class="field" style="width:120px"><label>开始日期</label><input type="text" id="start" placeholder="11.26"></div>
+    <div class="field" style="width:120px"><label>结束日期</label><input type="text" id="end" placeholder="12.2"></div>
+    <div class="field" style="flex:1;min-width:200px"><label>&nbsp;</label>
+      <div style="font-size:12px;color:var(--ink-3)">日期默认从上一期结束次日起顺延 7 天，随清单一并导出</div></div>
+  </div></div>
+
+  <div class="tiers" id="tiers"></div>
+  <div class="blind">
+    <button class="btn btn-sm" id="blindBtn" onclick="pickBlind()">🎁 金穗盲盒</button>
+    <span id="blindText">未选</span>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="card"><div class="card-body filters">
+    <input type="text" id="kw" placeholder="搜奖品名，如 空气炸锅 / 护手霜">
+    <select id="pool"><option value="">全部奖池</option><option>巅峰奖池</option><option>进阶奖池</option></select>
+    <label class="chk"><input type="checkbox" id="hide" checked> 只看价差在 ±<span id="driftTxt">40</span>% 内的</label>
+    <div class="tip" id="tip">点卡片「加入」归入当前档位：<b>巅峰2</b>（锚点 110 元）</div>
+  </div></div>
+
+  <div class="grid" id="grid"></div>
+</main>
+
+<div class="bottom"><div class="bottom-inner">
+  <b id="sumPicked">已组单 0 件</b>
+  <span style="color:var(--ink-3);font-size:12.5px" id="sumCost">采购成本 ¥0 · 锚点预算 ¥0</span>
+  <div class="spacer" style="flex:1"></div>
+  <button class="btn btn-sm" onclick="resetPlan()">清空</button>
+  <button class="btn btn-sm btn-primary" onclick="copyList()">复制清单</button>
+</div></div>
+
+<script>
+const TIERS = ['巅峰1','巅峰2','巅峰3','巅峰4','进阶1','进阶2','进阶3','进阶4'];
+const ANCHOR = {巅峰1:150,巅峰2:110,巅峰3:80,巅峰4:70,进阶1:80,进阶2:60,进阶3:30,进阶4:20};
+const POOL_OF = t => t.startsWith('巅峰') ? '巅峰奖池' : '进阶奖池';
+const LS = 'bakery_selection_plan_v1';
+
+let DATA = {items:[],tiers:ANCHOR};
+let plan = {period:'',start:'',end:'',picks:{巅峰1:[],巅峰2:[],巅峰3:[],巅峰4:[],进阶1:[],进阶2:[],进阶3:[],进阶4:[],'金穗盲盒':[]}};
+let activeTier = '巅峰2';
+let drift = 40;
+
+const $ = id => document.getElementById(id);
+const money = n => n == null ? '-' : '¥' + Number(n).toFixed(2).replace(/\.00$/,'');
+
+function load(){
+  try{ const s = localStorage.getItem(LS); if(s) plan = Object.assign(plan, JSON.parse(s)); }catch(e){}
+}
+function save(){ try{ localStorage.setItem(LS, JSON.stringify(plan)); }catch(e){} }
+function pickedTier(id){
+  for(const t of Object.keys(plan.picks)) if(plan.picks[t].includes(id)) return t;
+  return null;
+}
+function toggle(id, tier){
+  const t = pickedTier(id);
+  if(t){ plan.picks[t] = plan.picks[t].filter(x => x !== id); }
+  else { if(!plan.picks[tier].includes(id)) plan.picks[tier].push(id); }
+  save(); render();
+}
+function itemsOf(t){ return (plan.picks[t]||[]).map(id => DATA.items.find(i => i.id === id)).filter(Boolean); }
+function resetPlan(){ plan.picks = {巅峰1:[],巅峰2:[],巅峰3:[],巅峰4:[],进阶1:[],进阶2:[],进阶3:[],进阶4:[],'金穗盲盒':[]}; save(); render(); }
+function pickBlind(){ activeTier = '金穗盲盒'; render(); }
+
+function render(){
+  // 档位
+  const tiers = $('tiers'); tiers.innerHTML = '';
+  TIERS.forEach(t => {
+    const its = itemsOf(t);
+    const el = document.createElement('div');
+    el.className = 'tier' + (activeTier===t?' active':'') + (its.length?' filled':'');
+    el.onclick = () => { activeTier = t; render(); };
+    el.innerHTML = `<div class="t"><span>${t}</span><span>锚点 ${ANCHOR[t]}</span></div>
+      <div class="p">${its.length ? its.map(i=>i.name).join(' / ') : '空 · 点击后在下方挑'}</div>
+      <div class="c">${its.length ? its.length+' 件' : '—'}</div>`;
+    tiers.appendChild(el);
+  });
+
+  const blind = itemsOf('金穗盲盒');
+  $('blindBtn').className = 'btn btn-sm' + (activeTier==='金穗盲盒'?' btn-primary':'');
+  $('blindText').textContent = blind.length ? blind.map(b=>b.name).join('、') : '未选';
+
+  // KPI
+  let cost=0, budget=0, count=0;
+  TIERS.forEach(t => itemsOf(t).forEach(it => { cost += it.price||0; budget += ANCHOR[t]; count++; }));
+  count += blind.length;
+  $('kpis').innerHTML = [
+    ['已组单', count + ' 件', '按档位分配'],
+    ['采购成本', money(cost), '按历史采购价'],
+    ['档位预算', money(budget), '按锚点价计'],
+    ['价差', money(budget-cost), budget>=cost?'低于锚点，可控':'高于锚点，需压缩'],
+  ].map(([a,b,c]) => `<div class="kpi"><b>${a}</b><u>${b}</u><i>${c}</i></div>`).join('');
+
+  $('sumPicked').textContent = '已组单 ' + count + ' 件';
+  $('sumCost').textContent = `采购成本 ${money(cost)} · 锚点预算 ${money(budget)}`;
+  $('tip').innerHTML = '点卡片「加入」归入当前档位：<b>' + activeTier + '</b>' +
+    (ANCHOR[activeTier] ? `（锚点 ${ANCHOR[activeTier]} 元）` : '');
+  $('driftTxt').textContent = drift;
+
+  renderGrid();
+}
+
+function renderGrid(){
+  const anchor = ANCHOR[activeTier] || null;
+  const kw = $('kw').value.trim();
+  const pool = $('pool').value;
+  const hide = $('hide').checked;
+  let list = DATA.items.filter(it => {
+    if(kw && !it.name.includes(kw)) return false;
+    if(pool && it.pool !== pool) return false;
+    if(hide && anchor){
+      if(it.price == null) return false;
+      if(Math.abs(it.price - anchor) > anchor * drift / 100) return false;
+    }
+    return true;
+  });
+  if(anchor) list.sort((a,b) => Math.abs((a.price||0)-anchor) - Math.abs((b.price||0)-anchor));
+  else list.sort((a,b) => (b.price||0)-(a.price||0));
+
+  const grid = $('grid');
+  if(!list.length){ grid.innerHTML = '<div class="empty">这个价位段没有命中，放宽价差试试</div>'; return; }
+  grid.innerHTML = list.map(it => {
+    const t = pickedTier(it.id);
+    const gap = (anchor && it.price != null) ? it.price - anchor : null;
+    const gapTag = gap == null ? '' : `<span class="tag ${Math.abs(gap)<=anchor*0.15?'g':'o'}">${gap>0?'+':''}${gap.toFixed(0)}</span>`;
+    return `<div class="item ${t?'picked':''}">
+      <div class="thumb"><img src="${it.img}" alt="${it.name}" loading="lazy"></div>
+      <div class="body">
+        <div class="nm">${it.name}</div>
+        <div class="meta">
+          <span class="tag">${it.period}</span>
+          <span class="tag o">${it.grade || it.pool}</span>
+          ${gapTag}
+        </div>
+        <div class="price">${money(it.price)}<small>锚点 ${anchor||ANCHOR[it.grade]||'-'}</small></div>
+      </div>
+      <button class="btn btn-sm ${t?'':'btn-primary'}" onclick="toggle(${it.id},'${activeTier}')">${t?'已入 '+t+' ✕':'加入'}</button>
+    </div>`;
+  }).join('');
+}
+
+function listText(){
+  const lines = [];
+  const per = plan.period ? `第${plan.period}期` : '本期';
+  const range = (plan.start && plan.end) ? `【${plan.start}】-【${plan.end}】` : '';
+  lines.push(`${per}宠粉活动选品清单 ${range}`.trim());
+  TIERS.forEach(t => {
+    const its = itemsOf(t); if(!its.length) return;
+    lines.push(`${POOL_OF(t)} · ${t}（锚点 ${ANCHOR[t]} 元）`);
+    its.forEach((it,i) => lines.push(`  ${i+1}. ${it.name}　采购价 ${money(it.price)}　（${it.period}）`));
+  });
+  const b = itemsOf('金穗盲盒');
+  if(b.length) lines.push(`金穗盲盒：${b.map(x=>x.name).join('、')}`);
+  return lines.join('\n');
+}
+
+function copyList(){
+  const text = listText();
+  navigator.clipboard.writeText(text).then(
+    () => alert('清单已复制到剪贴板'),
+    () => { const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); alert('清单已复制'); }
+  );
+}
+
+function exportCSV(){
+  const rows = [];
+  TIERS.forEach(t => itemsOf(t).forEach((it,i) => rows.push([t,i+1,it.name,it.price==null?'':Number(it.price).toFixed(2),ANCHOR[t],it.period])));
+  itemsOf('金穗盲盒').forEach((it,i) => rows.push(['金穗盲盒',i+1,it.name,it.price==null?'':Number(it.price).toFixed(2),'',it.period]));
+  if(!rows.length){ alert('还没有选品'); return; }
+  const head = ['档位','序位','奖品','采购价','档位锚点','历史期次'];
+  const csv = '\ufeff' + [head, ...rows].map(r => r.map(v => `"${String(v==null?'':v).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `宠粉选品清单_${plan.period||'本期'}.csv`;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 800);
+}
+
+// 事件绑定
+['kw','pool','hide'].forEach(id => $(id).addEventListener('input', renderGrid));
+$('hide').addEventListener('change', renderGrid);
+['period','start','end'].forEach(id => $(id).addEventListener('input', e => {
+  plan[id] = e.target.value.trim(); save();
+}));
+
+load();
+['period','start','end'].forEach(id => { if(plan[id]) $(id).value = plan[id]; });
+fetch('./data.json', {cache:'no-store'}).then(r => r.json()).then(d => {
+  DATA = d;
+  $('sub').textContent = `${d.source} · 共 ${d.items.length} 件 · 按档位锚点价匹配，点一下归入本期配方`;
+  render();
+}).catch(e => { $('grid').innerHTML = '<div class="empty">数据加载失败：' + e.message + '</div>'; });
+</script>
+</body>
+</html>
