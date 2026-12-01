@@ -247,7 +247,7 @@ function renderGrid(){
           <span class="tag o">${it.grade || it.pool}</span>
           ${gapTag}
         </div>
-        <div class="price">${money(it.price)}<small>锚点 ${anchor||ANCHOR[it.grade]||'-'}</small></div>
+        <div class="price">${money(it.price)}</div>
       </div>
       <button class="btn btn-sm ${t?'':'btn-primary'}" onclick="toggle(${it.id},'${activeTier}')">${t?'已入 '+t+' ✕':'加入'}</button>
     </div>`;
