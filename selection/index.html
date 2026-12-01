@@ -746,6 +746,7 @@ fetch('./data.json', {cache:'no-store'}).then(r => r.json()).then(d => {
   DATA = d;
   $('sub').textContent = `${d.source} · 共 ${d.items.length} 件 · 一键配池按锚点自动排档，也可手动微调`;
   render();
+  restoreFromHash();
 }).catch(e => { $('grid').innerHTML = '<div class="empty">数据加载失败：' + e.message + '</div>'; });
 </script>
 
@@ -776,6 +777,25 @@ fetch('./data.json', {cache:'no-store'}).then(r => r.json()).then(d => {
 const WM_PROB = { 巅峰1: 5, 巅峰2: 10, 巅峰3: 15, 巅峰4: 20, 进阶1: 4, 进阶2: 6, 进阶3: 8, 进阶4: 12 };
 const WM_QTY  = { 巅峰1: 1, 巅峰2: 6, 巅峰3: 8, 巅峰4: 15, 进阶1: 15, 进阶2: 20, 进阶3: 30, 进阶4: 35, 金穗盲盒: 5 };
 const WM_API  = 'http://47.93.143.106';
+
+function restoreFromHash() {
+  const m = location.hash.match(/plan=([^&]+)/);
+  if (!m) return;
+  try {
+    const picks = JSON.parse(decodeURIComponent(m[1]));
+    if (!picks || typeof picks !== 'object') return;
+    Object.keys(plan.picks).forEach((k) => {
+      if (Array.isArray(picks[k]) && picks[k].length) plan.picks[k] = picks[k];
+    });
+    save();
+    render();
+    setTimeout(() => openWm(), 320);
+  } catch (e) {}
+}
+
+function wmHash() {
+  return '#plan=' + encodeURIComponent(JSON.stringify(plan.picks || {}));
+}
 
 function wmDay(v, fallback) {
   const t = String(v || '').trim();
@@ -870,7 +890,8 @@ async function openWm() {
   document.getElementById('wmKey').value = localStorage.getItem('bakery:unlock') || '';
   const warn = document.getElementById('wheelWarn');
   if (location.protocol === 'https:') {
-    warn.innerHTML = '<div class="wm-note wm-warn">当前是 https 页面，浏览器会拦掉对 http 接口的请求。请打开 <a href="http://47.93.143.106/selection/" target="_blank">http://47.93.143.106/selection/</a> 后下发，或点「复制 JSON」粘到工作台下发。</div>';
+    warn.innerHTML = '<div class="wm-note wm-warn">这是 GitHub 展示版：https 页面不能调 http 接口，下发只能去阿里云版。'
+      + '<a class="btn btn-sm btn-primary" style="margin-left:6px" href="' + WM_API + '/selection/' + wmHash() + '" target="_blank">在阿里云版继续下发 →</a></div>';
     document.getElementById('wmGo').disabled = true;
     document.getElementById('wmGo').style.opacity = .5;
   } else {
