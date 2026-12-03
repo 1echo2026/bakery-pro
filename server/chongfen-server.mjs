@@ -374,22 +374,34 @@ function readSelectionItems() {
   return [];
 }
 
-function suggestPool(period, start, end) {
-  if (!POOL) return { ok: false, error: '配方库未加载，请把 pool.js 部署到 /opt/chongfen/selection-pool.js' };
+function suggestPool(period, start, end, offset) {
+  if (!POOL) return { ok: false, error: '配方库未加载，请把 pool.js 部署到 /opt/chongfen/selection-pool.cjs' };
   const items = readSelectionItems();
   if (!items.length) return { ok: false, error: '选品库数据为空' };
   const anchors = POOL.ANCHORS.b;
-  const filled = POOL.buildPool(items, 'b', { target: 0.88, excludeRecent: true, perTier: 2 });
+  const off = Math.max(0, Number(offset) || 0);
+  const used = new Set();
   const out = [];
-  const push = (poolName, tier) => {
-    const ids = filled[tier] || [];
+  const tiers = ['巅峰1', '巅峰2', '巅峰3', '巅峰4', '进阶1', '进阶2', '进阶3', '进阶4'];
+  for (const tier of tiers) {
     const want = tier.startsWith('巅峰') ? 1 : 2;
-    ids.slice(0, want).forEach((id) => {
-      const it = items.find((x) => String(x.id) === String(id));
-      if (!it) return;
+    let cand = [];
+    try {
+      cand = POOL.candidatesFor(items, anchors[tier] || 0, used, { target: 0.88, excludeRecent: true }) || [];
+    } catch (e) { cand = []; }
+    const picked = [];
+    for (let k = 0; k < cand.length && picked.length < want; k++) {
+      const it = cand[(k + off) % cand.length];
+      if (!it || used.has(it.id) || used.has(it.name)) continue;
+      if (picked.some((x) => x.id === it.id || x.name === it.name)) continue;
+      picked.push(it);
+      used.add(it.id);
+      used.add(it.name);
+    }
+    for (const it of picked) {
       const anchorPrice = anchors[tier] || 0;
       out.push({
-        pool: poolName,
+        pool: tier.startsWith('巅峰') ? '巅峰奖池' : '进阶奖池',
         grade: tier,
         name: it.name,
         price: Number(it.price) || 0,
@@ -400,11 +412,37 @@ function suggestPool(period, start, end) {
         id: it.id,
         stock: STOCK_MAP[tier] || 8,
       });
-    });
+    }
+  }
+  return { ok: true, period, start, end, anchorSet: 'b', anchors, items: out, count: out.length, offset: off };
+}
+
+function swapTier(grade, exclude) {
+  if (!POOL) return { ok: false, error: '配方库未加载' };
+  const items = readSelectionItems();
+  const anchors = POOL.ANCHORS.b;
+  const ban = new Set(String(exclude || '').split(',').filter(Boolean));
+  let cand = [];
+  try {
+    cand = POOL.candidatesFor(items, anchors[grade] || 0, ban, { target: 0.88, excludeRecent: true }) || [];
+  } catch (e) { cand = []; }
+  const hit = cand.find((it) => !ban.has(it.id) && !ban.has(it.name));
+  if (!hit) return { ok: false, error: '这一档已经换到头了' };
+  return {
+    ok: true,
+    item: {
+      pool: grade.startsWith('巅峰') ? '巅峰奖池' : '进阶奖池',
+      grade,
+      name: hit.name,
+      price: Number(hit.price) || 0,
+      anchor: anchors[grade] || 0,
+      diff: Math.round((Number(hit.price) || 0) - (anchors[grade] || 0)),
+      lastPeriod: hit.period || '',
+      img: hit.img || '',
+      id: hit.id,
+      stock: STOCK_MAP[grade] || 8,
+    },
   };
-  ['巅峰1', '巅峰2', '巅峰3', '巅峰4'].forEach((t) => push('巅峰奖池', t));
-  ['进阶1', '进阶2', '进阶3', '进阶4'].forEach((t) => push('进阶奖池', t));
-  return { ok: true, period, start, end, anchorSet: 'b', anchors, items: out, count: out.length };
 }
 
 /* 配池守卫：档位齐全（巅峰 1-4 各≥1，进阶 1-4 各≥2）、有价有货、同池价格不倒挂 */
@@ -850,11 +888,19 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && (path === '/api/suggest/tier' || path === '/suggest/tier')) {
+    const grade = String(url.searchParams.get('grade') || '');
+    if (!grade) { send(res, 400, { ok: false, error: '缺少 grade' }); return; }
+    const out = swapTier(grade, url.searchParams.get('exclude') || '');
+    send(res, out.ok ? 200 : 400, out);
+    return;
+  }
+
   if (req.method === 'GET' && (path === '/api/suggest' || path === '/suggest')) {
     const p = String(url.searchParams.get('period') || '');
     const sd = url.searchParams.get('start') || '';
     const ed = url.searchParams.get('end') || '';
-    const out = suggestPool(p, sd, ed);
+    const out = suggestPool(p, sd, ed, url.searchParams.get('offset'));
     send(res, out.ok ? 200 : 400, out);
     return;
   }
