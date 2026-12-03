@@ -445,6 +445,158 @@ function swapTier(grade, exclude) {
   };
 }
 
+/* ===== 演示数据：一键跑完整期 ===== */
+const DEMO_NAMES = ['张歆晨','李思远','王曼','赵一鸣','陈子涵','杨雨桐','黄浩然','周嘉怡','吴晨曦','徐文博',
+  '孙子墨','马若曦','朱书瑶','胡宇航','郭佳琪','何明轩','高静怡','林泽宇','罗诗涵','郑俊杰',
+  '梁语彤','谢天宇','宋紫萱','唐鹏程','许梦琪','韩俊熙','冯心怡','邓博文','曹婉清','彭雅婷'];
+
+function demoPeriodWindow(act) {
+  const sd = String((act && act.start) || '').slice(0, 10);
+  const ed = String((act && act.end) || '').slice(0, 10);
+  return { sd: sd || '2026-12-24', ed: ed || sd || '2026-12-30' };
+}
+
+function makeDemoRecords(act, n, batch) {
+  const { sd, ed } = demoPeriodWindow(act);
+  const startMs = Date.parse(sd + 'T00:00:00+08:00');
+  const endMs = Date.parse(ed + 'T23:59:59+08:00');
+  const span = Math.max(1, endMs - startMs);
+  const peakCount = Math.max(1, Math.round(n * 0.15));
+  const rows = [];
+  const phoneOf = (i) => '138' + String(30000000 + i).padStart(8, '0');
+  const pad = (v) => String(v).padStart(2, '0');
+
+  for (let i = 0; i < n; i++) {
+    const isPeak = i < peakCount;
+    const poolName = isPeak ? (act.peakPoolName || '巅峰奖池') : (act.poolName || '进阶奖池');
+    const list = (isPeak ? act.peakPrizes : act.prizes) || [];
+    const prize = list.length ? list[i % list.length] : null;
+    if (!prize) continue;
+
+    let phone = phoneOf(i);
+    let amount = isPeak ? 21000 + Math.round(Math.random() * 24000) : 1200 + Math.round(Math.random() * 1400);
+    // 2 条待核：进阶池金额不足门槛
+    if (i === 20 || i === 21) amount = 800;
+    // 1 条驳回：复用前面第 3 个人的手机号，触发每号一次
+    if (i === 10) phone = phoneOf(2);
+
+    const tms = Math.min(endMs, startMs + Math.round((i / Math.max(1, n - 1)) * span) + Math.round(Math.random() * 3600000));
+    const d = new Date(tms);
+    rows.push({
+      requestId: 'demo-' + batch + '-' + i,
+      period: String(act.period || ''),
+      pool: isPeak ? 'peak' : 'normal',
+      poolName,
+      prizeId: prize.id || '',
+      prize: prize.name || '',
+      option: prize.grade || '',
+      name: DEMO_NAMES[i % DEMO_NAMES.length] + (i >= DEMO_NAMES.length ? '-' + (i + 1) : ''),
+      base: BASES[i % BASES.length],
+      phone,
+      gonghao: 'DEMO' + pad(i + 1),
+      amount,
+      timeText: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      timeMs: tms,
+      source: 'demo',
+      verdict: 'pass',
+      demo: batch,
+    });
+  }
+  return rows;
+}
+
+async function demoRun(period, opts) {
+  const act = readActivity();
+  if (!act) return { ok: false, error: '还没有活动配置，请先建期' };
+  const p = String(period || act.period || '');
+  if (String(act.period) !== p) return { ok: false, error: `当前期是第 ${act.period} 期，不是第 ${p} 期` };
+  const prizeTotal = ((act.prizes || []).length) + ((act.peakPrizes || []).length);
+  if (!prizeTotal) return { ok: false, error: '本期还没配池，先配池再跑演示' };
+  const n = Math.min(200, Math.max(20, Number(opts && opts.n) || 60));
+  const batch = 'demo-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + Date.now().toString(36);
+
+  // 清掉上一批演示记录，避免叠加
+  const prev = lastDemoBatch();
+  if (prev) clearDemo(prev);
+
+  const rows = makeDemoRecords(act, n, batch);
+  for (const r of rows) appendRecord(r);
+  fs.writeFileSync(path.join(DATA_DIR, 'demo-batch.json'), JSON.stringify({ batch, period: p, n, at: new Date().toISOString() }));
+
+  // 先按真实审核规则回填判定，再推飞书，保证表里的「审核状态」与看板一致
+  const abase = auditOpts();
+  const aopts = {
+    ...abase,
+    start: (act && (act.start || act.startAt)) || abase.start,
+    end: (act && (act.end || act.endAt)) || abase.end,
+  };
+  const seenPhone = new Map();
+  const seenPrize = new Map();
+  let queued = 0;
+  for (const r of rows) {
+    let a = { verdict: 'pass', text: '' };
+    try { a = auditOne(r, aopts, seenPhone, seenPrize); } catch (e) {}
+    r.verdict = a.verdict;
+    r.auditNote = a.text || '';
+    if (enqueueFeishu(r, { auditStatus: a.verdict, auditNote: a.text || '演示数据' })) queued++;
+  }
+
+  const flush = await flushFeishu();
+  const summary = settlePeriod(p);
+  // 演示收尾：活动期未到也点亮「抽奖」，待核项视为已人工复核，让流水线跑到 8/8
+  try {
+    markWorkflowStep(p, 'running', '演示：活动视为进行中');
+    const rv = Number(summary.review || 0);
+    markWorkflowStep(p, 'reviewed', rv > 0 ? `演示：${rv} 条待核已人工复核` : '演示：复核完成');
+  } catch (e) {}
+  return {
+    ok: true,
+    batch,
+    period: p,
+    records: rows.length,
+    feishuQueued: queued,
+    feishuFlush: flush,
+    summary: { total: summary.total, pass: summary.pass, review: summary.review, reject: summary.reject },
+  };
+}
+
+function lastDemoBatch() {
+  try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'demo-batch.json'), 'utf8')).batch || ''; } catch (e) { return ''; }
+}
+
+function clearDemo(batch) {
+  const b = String(batch || '');
+  if (!b) return { ok: false, error: '没有可清理的演示批次' };
+  let kept = 0, removed = 0;
+  try {
+    const lines = fs.readFileSync(REC_FILE, 'utf8').split('\n').filter(Boolean);
+    const out = [];
+    for (const l of lines) {
+      let r = null;
+      try { r = JSON.parse(l); } catch (e) { out.push(l); continue; }
+      if (r && r.demo === b) { removed++; continue; }
+      out.push(l);
+      kept++;
+    }
+    fs.writeFileSync(REC_FILE, out.length ? out.join('\n') + '\n' : '');
+  } catch (e) { return { ok: false, error: '清理记录失败：' + e.message }; }
+  // 清队列里同批次
+  try {
+    const q = fs.readFileSync(FSQ_FILE, 'utf8').split('\n').filter(Boolean);
+    const keep = q.filter((l) => {
+      try { const it = JSON.parse(l); return !(it.rec && it.rec.demo === b); } catch (e) { return true; }
+    });
+    fs.writeFileSync(FSQ_FILE, keep.length ? keep.join('\n') + '\n' : '');
+  } catch (e) {}
+  // 删当期快照，让流水线回到未结算
+  const act = readActivity();
+  if (act) {
+    try { fs.unlinkSync(settleFile(String(act.period))); } catch (e) {}
+  }
+  try { fs.unlinkSync(path.join(DATA_DIR, 'demo-batch.json')); } catch (e) {}
+  return { ok: true, batch: b, removed, kept };
+}
+
 /* 配池守卫：档位齐全（巅峰 1-4 各≥1，进阶 1-4 各≥2）、有价有货、同池价格不倒挂 */
 function poolGuard(act) {
   const issues = [];
@@ -630,6 +782,7 @@ async function tenantToken() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ app_id: CFG.FEISHU_APP_ID, app_secret: CFG.FEISHU_APP_SECRET }),
+    signal: AbortSignal.timeout(15000),
   });
   const j = await res.json();
   if (j.code !== 0) throw new Error(`飞书取 token 失败：${j.msg || j.code}`);
@@ -662,7 +815,11 @@ function mapFields(record, extra) {
   for (const [k, defName] of FIELD_SPEC) {
     const name = override[k] || defName;
     let v = record[k];
-    if (k === 'pool' && typeof v === 'string') v = v.replace('奖池', '');
+    if (k === 'pool' && typeof v === 'string') {
+      v = v.replace('奖池', '');
+      if (v === 'peak') v = '巅峰';
+      else if (v === 'normal') v = '进阶';
+    }
     if (k === 'verdict' && typeof v === 'string') v = VERDICT_TEXT[v] || v;
     if (v === undefined || v === null || v === '') continue;
     if (k === 'amount' || k === 'timeMs') {
@@ -690,10 +847,25 @@ async function writeRecord(record, extra) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ fields: mapFields(record, extra || {}) }),
+    signal: AbortSignal.timeout(15000),
   });
   const j = await res.json();
   if (j.code !== 0) throw new Error(`写飞书失败：${j.msg || j.code}`);
   return j.data;
+}
+
+async function writeRecordBatch(records) {
+  const token = await tenantToken();
+  const url = `https://open.feishu.cn/open-apis/bitable/v1/apps/${CFG.FEISHU_APP_TOKEN}/tables/${CFG.FEISHU_TABLE_ID}/records/batch_create`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ records: records.map((r) => ({ fields: mapFields(r, {}) })) }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const j = await res.json();
+  if (j.code !== 0) throw new Error(`批量写飞书失败：${j.msg || j.code}`);
+  return (j.data && j.data.records) || [];
 }
 
 // ===== 飞书推送队列（异步，不阻塞抽奖）=====
@@ -730,19 +902,44 @@ async function flushFeishu() {
     const sent = readSent();
     const done = new Set();
     let dead = false;
+    const pending = [];
     for (const line of lines) {
-      if (dead) break;
       let item;
       try { item = JSON.parse(line); } catch (e) { continue; }
       const rid = item.rec && item.rec.requestId;
       if (rid && sent.has(rid)) { pushed++; done.add(rid); continue; }
+      pending.push(item);
+    }
+    const CHUNK = 20;
+    for (let i = 0; i < pending.length; i += CHUNK) {
+      if (dead) break;
+      const chunk = pending.slice(i, i + CHUNK);
       try {
-        await writeRecord(item.rec, item.extra || {});
-        if (rid) { sent.add(rid); done.add(rid); }
-        pushed++;
+        // 小批逐条写（飞书单条约 3.6s，批接口受限时回退）
+        const written = await writeRecordBatch(chunk.map((it) => it.rec));
+        for (const it of chunk) {
+          const rid = it.rec && it.rec.requestId;
+          if (rid) { sent.add(rid); done.add(rid); }
+          pushed++;
+        }
+        writeSent(sent);
+        lastFlush = { at: new Date().toISOString(), pushed, failed, error: '' };
       } catch (e) {
-        failed++; err = String(e.message || e);
-        dead = true; // 首个失败就停，避免整批重复打飞书
+        // 批量失败则退回单条，定位出问题那条
+        for (const it of chunk) {
+          try {
+            await writeRecord(it.rec, it.extra || {});
+            const rid = it.rec && it.rec.requestId;
+            if (rid) { sent.add(rid); done.add(rid); }
+            pushed++;
+          } catch (e2) {
+            failed++; err = String(e2.message || e2);
+            const rid = it.rec && it.rec.requestId;
+            if (rid) { sent.add(rid); done.add(rid); } // 语义/格式错误的行不再重试
+          }
+        }
+        writeSent(sent);
+        lastFlush = { at: new Date().toISOString(), pushed, failed, error: err };
       }
     }
     writeSent(sent);
@@ -947,6 +1144,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (path === '/api/demo/run' || path === '/demo/run') {
+      const out = await demoRun(body.period, body);
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/demo/clear' || path === '/demo/clear') {
+      const out = clearDemo(body.batch || lastDemoBatch());
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
     if (path === '/api/workflow/step' || path === '/workflow/step') {
       const out = markWorkflowStep(body.period, body.step, body.detail, false);
       send(res, out.ok ? 200 : 400, out);
