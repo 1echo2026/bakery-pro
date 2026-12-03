@@ -480,6 +480,7 @@ export default function OverviewPage() {
   const [scriptData, setScriptData] = useState<any>(null);
   const [scriptBusy, setScriptBusy] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string>('');
+  const [reviewMsg, setReviewMsg] = useState<string>('');
   const [newPeriod, setNewPeriod] = useState({ period: '', start: '', end: '' });
   const [weeklyTasks, setWeeklyTasksState] = useState<DailyTask[]>(() => loadWeeklyTasks());
   const setWeeklyTasks = useCallback((updater: (prev: DailyTask[]) => DailyTask[]) => {
@@ -605,6 +606,33 @@ export default function OverviewPage() {
     } else {
       fallback();
     }
+  };
+
+  // 人工复核：通过 / 驳回某条待核记录
+  const doReview = (rid: string, action: 'pass' | 'reject') => {
+    const p = (wfData && wfData.period) || wheelPeriod || '';
+    if (!p || !rid) return;
+    setReviewMsg('处理中…');
+    fetch('http://47.93.143.106/api/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period: p, requestId: rid, action }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j && j.ok) {
+          setReviewMsg(`✓ 已${action === 'pass' ? '通过' : '驳回'}，剩余待核 ${j.review} 条`);
+          setWfTick((n) => n + 1);
+          setSettleTick((n) => n + 1);
+          fetch(`http://47.93.143.106/api/period/detail?period=${p}`, { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => { if (d && d.ok) setNodeData(d); })
+            .catch(() => {});
+        } else {
+          setReviewMsg(`✕ ${(j && j.error) || '处理失败'}`);
+        }
+      })
+      .catch(() => setReviewMsg('✕ 网络不通，去阿里云版操作'));
   };
 
   // 打开节点详情抽屉
@@ -1645,18 +1673,29 @@ export default function OverviewPage() {
 
                         {nodeKey === 'reviewed' ? (
                           <>
+                            {reviewMsg ? <div className="review-msg">{reviewMsg}</div> : null}
                             <div className="node-sub">待核 {(nodeData.pending || []).length} 条</div>
                             {(nodeData.pending || []).map((x: any, i: number) => (
-                              <div className="review-line" key={'pd' + i}>
-                                <b>{x.name}</b> · {x.phone} · ¥{x.amount} · {x.prize}
+                              <div className="review-line" key={'pd' + (x.requestId || i)}>
+                                <b>{x.name}</b> · {x.phone} · ¥{Number(x.amount).toLocaleString('zh-CN')} · {x.prize}
                                 <small>{x.note}</small>
+                                <div className="review-acts">
+                                  <button className="rv-pass" onClick={() => doReview(x.requestId, 'pass')}>✓ 通过</button>
+                                  <button className="rv-reject" onClick={() => doReview(x.requestId, 'reject')}>✕ 驳回</button>
+                                </div>
                               </div>
                             ))}
+                            {!(nodeData.pending || []).length ? <p className="review-empty">待核已清空 ✓</p> : null}
                             <div className="node-sub">驳回 {(nodeData.rejected || []).length} 条</div>
                             {(nodeData.rejected || []).map((x: any, i: number) => (
-                              <div className="review-line" key={'rj' + i}>
-                                <b>{x.name}</b> · {x.phone} · ¥{x.amount} · {x.prize}
+                              <div className="review-line" key={'rj' + (x.requestId || i)}>
+                                <b>{x.name}</b> · {x.phone} · ¥{Number(x.amount || 0).toLocaleString('zh-CN')} · {x.prize}
                                 <small>{x.note}</small>
+                                {x.requestId ? (
+                                  <div className="review-acts">
+                                    <button className="rv-pass" onClick={() => doReview(x.requestId, 'pass')}>改判通过</button>
+                                  </div>
+                                ) : null}
                               </div>
                             ))}
                             {!(nodeData.pending || []).length && !(nodeData.rejected || []).length ? (

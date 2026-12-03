@@ -3047,3 +3047,12 @@
   overflow: auto;
 }
 
+
+/* 人工复核 */
+.bakery-app .review-msg { font-size: 11.5px; color: #2f6b3a; background: #f5fbf4; border: 1px solid #d5e6d2; border-radius: 8px; padding: 6px 9px; margin-bottom: 8px; }
+.bakery-app .review-acts { display: flex; gap: 6px; margin-top: 6px; }
+.bakery-app .rv-pass { font-size: 11px; padding: 3px 10px; border-radius: 999px; border: 1px solid #cfe3cd; background: #f6fbf5; color: #2f6b3a; cursor: pointer; }
+.bakery-app .rv-pass:hover { background: #eaf6e8; }
+.bakery-app .rv-reject { font-size: 11px; padding: 3px 10px; border-radius: 999px; border: 1px solid #ecd0cc; background: #fdf6f5; color: #96403a; cursor: pointer; }
+.bakery-app .rv-reject:hover { background: #fbeeec; }
+.bakery-app .review-empty { font-size: 11.5px; color: #8a9b86; margin: 2px 0 8px; }

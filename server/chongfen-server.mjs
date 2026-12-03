@@ -197,6 +197,13 @@ function auditOpts(over) {
 }
 
 function auditOne(r, opts, seenPhone, seenPrize) {
+  // 人工复核优先：核准或核驳后不再走自动规则
+  if (r && r.manualReview === 'pass') {
+    return { verdict: 'pass', text: '人工复核通过' + (r.reviewNote ? `：${r.reviewNote}` : '') };
+  }
+  if (r && r.manualReview === 'reject') {
+    return { verdict: 'reject', text: '人工复核驳回' + (r.reviewNote ? `：${r.reviewNote}` : '') };
+  }
   const reasons = [];
   let reject = false;
   let review = false;
@@ -320,7 +327,7 @@ function settlePeriod(period) {
     byGrade: tally(pass, (r) => r.grade || '未填等级'),
     winners: pass,
     pending: review,
-    rejected: reject.map((r) => ({ name: r.name, phone: r.phone, prize: r.prize, note: r.note })),
+    rejected: reject.map((r) => ({ requestId: r.requestId, name: r.name, phone: r.phone, amount: r.amount, prize: r.prize, note: r.note })),
   };
   const endMs = Date.parse(summary.end || '');
   const canPersist = summary.total > 0 || (endMs && Date.now() >= endMs);
@@ -1248,6 +1255,199 @@ async function demoDraw(period, body) {
   };
 }
 
+
+// —— 话术：按当期奖池生成两版文案（汇报版 / 社群版）——
+const SCRIPT_DIR = () => `${DATA_DIR}/scripts`;
+
+function readScriptFile(p) {
+  try { return JSON.parse(fs.readFileSync(`${DATA_DIR}/scripts/${String(p)}.json`, 'utf8')); } catch (e) { return null; }
+}
+
+function writeScriptFile(p, obj) {
+  try {
+    fs.mkdirSync(`${DATA_DIR}/scripts`, { recursive: true });
+    fs.writeFileSync(`${DATA_DIR}/scripts/${String(p)}.json`, JSON.stringify(obj, null, 2));
+    return true;
+  } catch (e) { return false; }
+}
+
+const EMOJI_MAP = [
+  [/电饭煲|饭煲/, '🍚'], [/空气炸锅|炸锅/, '🍟'], [/电饼铛|饼铛/, '🥞'], [/吹风机/, '💨'],
+  [/电暖气|取暖/, '🔥'], [/热水壶|水壶/, '☕'], [/豆浆机|破壁/, '🥛'], [/加湿器/, '💧'],
+  [/充电宝|充电/, '🔋'], [/耳机/, '🎧'], [/音箱|音响/, '🔊'], [/台灯/, '💡'],
+  [/泡脚|艾草|药包/, '🦶'], [/护手霜|护手/, '🧴'], [/唇膏|口红/, '💄'], [/面膜/, '🧖'],
+  [/燕麦|麦片/, '🥣'], [/零食|辣卤|小吃/, '🍿'], [/坚果/, '🥜'], [/咖啡/, '☕'],
+  [/茶|茶叶/, '🍵'], [/牛奶|奶/, '🥛'], [/保温杯|杯子|水杯/, '🥤'], [/餐具|碟|碗|盘/, '🍽️'],
+  [/锅|炒锅|汤锅/, '🍳'], [/收纳|置物/, '🧺'], [/毛巾|浴巾/, '🧻'], [/香薰|蜡烛/, '🕯️'],
+  [/摆件|招财|发财树/, '🧿'], [/猫粮|狗粮|宠物用品/, '🐾'], [/毯|被/, '🛏️'], [/袜|围巾|手套/, '🧦'],
+  [/洗发|沐浴/, '🧼'], [/米|大米/, '🌾'], [/油/, '🫗'], [/礼盒|礼包/, '🎁'],
+];
+function emojiOf(name) {
+  for (const [re, e] of EMOJI_MAP) if (re.test(String(name || ''))) return e;
+  return '🎁';
+}
+
+const SELL_POINT = [
+  [/电饭煲|饭煲/, '一锅好饭，全家安心'], [/空气炸锅|炸锅/, '无油更香，十分钟出锅'],
+  [/电饼铛|饼铛/, '一铛多用，早餐不慌'], [/吹风机/, '三分钟速干不伤发'],
+  [/电暖气|取暖/, '静音速热，过冬不抖'], [/热水壶|水壶/, '一壶热水，暖到心里'],
+  [/豆浆机|破壁/, '早起一杯，元气满满'], [/加湿器/, '一整夜不干嘴'],
+  [/充电宝|充电/, '出门续航不断电'], [/耳机/, '通勤路上有自己的世界'],
+  [/泡脚|艾草|药包/, '泡走一天的累'], [/护手霜|护手/, '秋冬不裂手'],
+  [/燕麦|麦片/, '早餐三分钟搞定'], [/零食|辣卤|小吃/, '追剧搭子，越嚼越香'],
+  [/坚果/, '每天一小把'], [/咖啡/, '一杯续命'],
+  [/茶|茶叶/, '回甘顺口，办公室常备'], [/保温杯|杯子|水杯/, '保温一整天'],
+  [/餐具|碟|碗|盘/, '上桌就有仪式感'], [/锅|炒锅|汤锅/, '少油不粘，洗起来快'],
+  [/收纳|置物/, '桌面瞬间清爽'], [/摆件|招财|发财树/, '摆在工位讨个好彩头'], [/猫粮|狗粮|宠物用品/, '毛孩子吃得香'],
+  [/摆件|招财/, '摆在工位讨个好彩头'], [/毯|被/, '午休盖着不冷'],
+  [/袜|围巾|手套/, '暖手暖脚暖心'], [/米|大米/, '新米香，煮饭不用配菜'],
+];
+function sellOf(name) {
+  for (const [re, t] of SELL_POINT) if (re.test(String(name || ''))) return t;
+  return '限量好物，抽中即得';
+}
+
+const CN_NUM = ['一', '二', '三', '四', '五', '六', '七', '八'];
+const pad2 = (n) => String(n).padStart(2, '0');
+function mdOf(v) {
+  const d = new Date(String(v || '').slice(0, 10) + 'T00:00:00+08:00');
+  if (isNaN(d.getTime())) return '';
+  return `${d.getMonth() + 1}.${d.getDate()}`;
+}
+
+function buildScript(act) {
+  const p = String(act.period || '');
+  const d1 = mdOf(act.start);
+  const d2 = mdOf(act.end);
+  const peak = (act.peakPrizes || []).slice().sort((a, b) => String(a.grade || '').localeCompare(String(b.grade || '')));
+  const norm = (act.prizes || []).slice();
+  const gradeNum = (g) => {
+    const m = String(g || '').match(/([1-8])/);
+    return m ? Number(m[1]) : 0;
+  };
+  const byGrade = {};
+  for (const x of norm) {
+    const g = gradeNum(x.grade) || 1;
+    (byGrade[g] = byGrade[g] || []).push(x);
+  }
+  const dkey = (n) => ['1️⃣','2️⃣','3️⃣','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣'][n - 1] || '▪️';
+
+  // 汇报版：数字 emoji + 括号价格
+  const repLines = [];
+  repLines.push(`【${d1}-${d2}】宠粉日 · 第 ${p} 期`);
+  repLines.push('');
+  repLines.push(`👉【${act.peakPoolName || '巅峰奖池'}】（单号累计满 ${act.peakAmount || 20000} 元）`);
+  peak.forEach((x, i) => {
+    repLines.push(`${dkey(i + 1)} ${x.grade || `巅峰${i + 1}`}｜${x.name}（¥${x.price}）`);
+  });
+  repLines.push('');
+  repLines.push(`👉【${act.poolName || '进阶奖池'}】（单号满 ${act.minAmount || 999} 元）`);
+  Object.keys(byGrade).sort((a, b) => a - b).forEach((g) => {
+    const list = byGrade[g];
+    const label = `进阶${CN_NUM[Number(g) - 1] || g}等奖`;
+    repLines.push(`${dkey(Number(g))} ${label}｜${list.map((x) => `${x.name}（¥${x.price}）`).join(' / ')}${list.length > 1 ? ' 二选一' : ''}`);
+  });
+  if (act.goldenBlindBox) {
+    repLines.push('');
+    repLines.push(`🎁 金穗盲盒｜${act.goldenBlindBox}`);
+  }
+  repLines.push('');
+  repLines.push(`参与方式：单号出单金额达标即可在抽奖页抽一次，一个出单手机号限 ${act.maxDraws || 1} 次。`);
+
+  // 社群版：🔥 分等 + 品类 emoji + 卖点
+  const comLines = [];
+  comLines.push(`🔥【${d1}-${d2} 宠粉日 · 第 ${p} 期】🔥`);
+  comLines.push('');
+  comLines.push(`🔥【${act.peakPoolName || '巅峰奖池'}】🔥`);
+  peak.forEach((x, i) => {
+    comLines.push(`${emojiOf(x.name)} 巅峰${CN_NUM[i] || i + 1}等奖：${x.name} —— ${sellOf(x.name)}`);
+  });
+  comLines.push('');
+  comLines.push(`🔥【${act.poolName || '进阶奖池'}】🔥（每等奖二选一）`);
+  Object.keys(byGrade).sort((a, b) => a - b).forEach((g) => {
+    const list = byGrade[g];
+    comLines.push(`▪️ ${CN_NUM[Number(g) - 1] || g}等奖`);
+    list.forEach((x) => comLines.push(`${emojiOf(x.name)} ${x.name} —— ${sellOf(x.name)}`));
+  });
+  if (act.goldenBlindBox) {
+    comLines.push('');
+    comLines.push(`🎁 金穗盲盒：${act.goldenBlindBox} —— 拆开才知道是什么，惊喜拉满`);
+  }
+  comLines.push('');
+  comLines.push(`👇 达标就能抽，一个手机号限 ${act.maxDraws || 1} 次，抽完记得截图发群`);
+
+  return {
+    ok: true,
+    period: p,
+    start: act.start || '',
+    end: act.end || '',
+    report: repLines.join('\n'),
+    community: comLines.join('\n'),
+    at: new Date().toISOString(),
+  };
+}
+
+function getScript(period, force) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  if (force) {
+    const sc = buildScript(act || {});
+    writeScriptFile(p, sc);
+    try { markWorkflowStep(p, 'scripted', '两版话术已生成'); } catch (e) {}
+    return sc;
+  }
+  const saved = readScriptFile(p);
+  if (saved && saved.report) return { ...saved, cached: true };
+  const sc = buildScript(act || {});
+  writeScriptFile(p, sc);
+  return sc;
+}
+
+// —— 人工复核某条记录（通过 / 驳回）——
+function reviewRecord(period, requestId, action, note) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  const rid = String(requestId || '');
+  if (!p || !rid) return { ok: false, error: '缺少期数或 requestId' };
+  if (!['pass', 'reject'].includes(action)) return { ok: false, error: '动作只能是 pass 或 reject' };
+  let hit = false;
+  try {
+    const lines = fs.readFileSync(REC_FILE, 'utf8').split('\n').filter(Boolean);
+    const out = lines.map((l) => {
+      let r = null;
+      try { r = JSON.parse(l); } catch (e) { return l; }
+      if (String(r.period || '') === p && String(r.requestId || '') === rid) {
+        hit = true;
+        r.manualReview = action;
+        r.reviewNote = String(note || '').slice(0, 60);
+        r.reviewedAt = new Date().toISOString();
+        return JSON.stringify(r);
+      }
+      return l;
+    });
+    fs.writeFileSync(REC_FILE, out.join('\n') + '\n');
+  } catch (e) {
+    return { ok: false, error: '写记录失败：' + String(e.message || e) };
+  }
+  if (!hit) return { ok: false, error: '没找到这条记录' };
+  const summary = settlePeriod(p);
+  try {
+    const rv = Number(summary.review || 0);
+    if (rv > 0) {
+      // 还有待核：撤掉复核节点的完成标记，避免假绿
+      const cur = readWorkflowFile(p);
+      if (cur && cur.steps && cur.steps.reviewed) {
+        delete cur.steps.reviewed;
+        cur.updatedAt = new Date().toISOString();
+        writeWorkflowFile(p, cur);
+      }
+    } else if (summary.total > 0) {
+      markWorkflowStep(p, 'reviewed', '待核全部处理完');
+    }
+  } catch (e) {}
+  return { ok: true, period: p, requestId: rid, action, review: summary.review, pass: summary.pass, reject: summary.reject, total: summary.total };
+}
+
 // ===== 路由 =====
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -1304,6 +1504,19 @@ const server = http.createServer(async (req, res) => {
     const saved = period ? readSettle(period) : null;
     const data = saved || (period ? settlePeriod(period) : null);
     send(res, 200, data ? { ok: true, ...data, cached: Boolean(saved) } : { ok: false, error: '活动未配置' });
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/script' || path === '/script')) {
+    const p = url.searchParams.get('period') || '';
+    send(res, 200, getScript(p, url.searchParams.get('force') === '1'));
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/script' || path === '/script')) {
+    const act = readActivity();
+    const out = buildScript(act);
+    send(res, 200, out || { ok: false, error: '还没有活动配置' });
     return;
   }
 
@@ -1450,6 +1663,12 @@ const server = http.createServer(async (req, res) => {
       if (out.ok) {
         try { out.feishu = await feishuDeletePeriod(out.period); } catch (e) { out.feishuError = String(e.message || e); }
       }
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/review' || path === '/review') {
+      const out = reviewRecord(body.period, body.requestId, body.action, body.note);
       send(res, out.ok ? 200 : 400, out);
       return;
     }
