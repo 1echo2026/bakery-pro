@@ -348,6 +348,37 @@ function writeWorkflowFile(period, data) {
   } catch (e) { return false; }
 }
 
+/* 配池守卫：档位齐全（巅峰 1-4 各≥1，进阶 1-4 各≥2）、有价有货、同池价格不倒挂 */
+function poolGuard(act) {
+  const issues = [];
+  const detail = [];
+  const groups = [
+    { key: 'peak', label: '巅峰奖池', items: (act && act.peakPrizes) || [], order: ['巅峰1', '巅峰2', '巅峰3', '巅峰4'] },
+    { key: 'normal', label: '进阶奖池', items: (act && act.prizes) || [], order: ['进阶1', '进阶2', '进阶3', '进阶4'] },
+  ];
+  for (const g of groups) {
+    const need = g.key === 'peak' ? 1 : 2;
+    for (const gr of g.order) {
+      const list = g.items.filter((x) => String((x && x.grade) || '').trim() === gr);
+      detail.push({ pool: g.label, grade: gr, count: list.length, need, ok: list.length >= need });
+      if (list.length < need) issues.push(`${g.label} ${gr} 缺件（${list.length}/${need}）`);
+      for (const it of list) {
+        const price = Number(it && it.price);
+        if (!price || price <= 0) issues.push(`${(it && it.name) || '未命名'}（${gr}）没有价格`);
+        if (!Number(it && it.stock) || Number(it && it.stock) <= 0) issues.push(`${(it && it.name) || '未命名'}（${gr}）库存为 0`);
+      }
+    }
+    const maxOf = (gr) => g.items.filter((x) => String((x && x.grade) || '').trim() === gr).reduce((m, x) => Math.max(m, Number(x.price) || 0), 0);
+    for (let i = 0; i < g.order.length - 1; i++) {
+      const hi = maxOf(g.order[i]);
+      const lo = maxOf(g.order[i + 1]);
+      if (hi && lo && lo >= hi) issues.push(`${g.label} 价格倒挂：${g.order[i + 1]} 最高 ¥${lo} ≥ ${g.order[i]} 最高 ¥${hi}`);
+    }
+  }
+  const total = ((act && act.prizes) || []).length + ((act && act.peakPrizes) || []).length;
+  return { ok: issues.length === 0, total, issues, detail };
+}
+
 function workflowState(period) {
   const act = readActivity();
   const p = String(period || (act && act.period) || '');
@@ -360,11 +391,12 @@ function workflowState(period) {
   const dayStart = (v) => (v ? new Date(String(v).slice(0, 10) + 'T00:00:00+08:00').getTime() : 0);
   const startMs = dayStart(act && act.start);
   const endMs = act && act.end ? new Date(String(act.end).slice(0, 10) + 'T23:59:59+08:00').getTime() : 0;
-  const prizeCount = ((act && act.prizes) || []).length + ((act && act.peakPrizes) || []).length;
+  const guard = poolGuard(act);
+  const prizeCount = guard.total;
   const inPeriod = !!(act && String(act.period || '') === p);
   const auto = {
     created: inPeriod,
-    pooled: inPeriod && prizeCount >= 8,
+    pooled: inPeriod && guard.ok,
     published: inPeriod && !!act.start,
     running: inPeriod && startMs > 0 && now >= startMs && (!endMs || now <= endMs),
     settled: !!settle,
@@ -393,6 +425,7 @@ function workflowState(period) {
     start: (act && act.start) || '',
     end: (act && act.end) || '',
     prizeCount,
+    guards: guard,
     totals: {
       records: recs.length,
       pass: settle ? Number(settle.pass || 0) : 0,
