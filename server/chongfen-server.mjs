@@ -315,10 +315,16 @@ function settlePeriod(period) {
     pending: review,
     rejected: reject.map((r) => ({ name: r.name, phone: r.phone, prize: r.prize, note: r.note })),
   };
-  try {
-    fs.mkdirSync(SETTLE_DIR, { recursive: true });
-    fs.writeFileSync(settleFile(p), JSON.stringify(summary, null, 2));
-  } catch (e) { console.error('[settle] 写快照失败', e.message); }
+  const endMs = Date.parse(summary.end || '');
+  const canPersist = summary.total > 0 || (endMs && Date.now() >= endMs);
+  if (canPersist) {
+    try {
+      fs.mkdirSync(SETTLE_DIR, { recursive: true });
+      fs.writeFileSync(settleFile(p), JSON.stringify(summary, null, 2));
+    } catch (e) { console.error('[settle] 写快照失败', e.message); }
+  } else {
+    Object.assign(summary, { settledAt: null, pendingSettle: true });
+  }
   return summary;
 }
 
@@ -399,8 +405,8 @@ function workflowState(period) {
     pooled: inPeriod && guard.ok,
     published: inPeriod && prizeCount > 0,
     running: inPeriod && startMs > 0 && now >= startMs && (!endMs || now <= endMs),
-    settled: !!settle,
-    reviewed: !!settle && Number(settle.review || 0) === 0,
+    settled: !!settle && Number(settle.total || 0) > 0,
+    reviewed: !!settle && Number(settle.total || 0) > 0 && Number(settle.review || 0) === 0,
   };
   const steps = WF_STEPS.map((s) => {
     const m = manual[s.key] || {};
