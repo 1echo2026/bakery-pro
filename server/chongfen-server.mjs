@@ -12,6 +12,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
 const CFG_FILE = process.env.ENV_FILE || '/etc/chongfen/env';
 const PORT = Number(process.env.PORT || 8787);
@@ -21,6 +22,12 @@ const REC_FILE = path.join(DATA_DIR, 'records.jsonl');
 const ACT_FILE = path.join(DATA_DIR, 'activity.json');
 const FSQ_FILE = path.join(DATA_DIR, 'feishu-queue.jsonl');
 const FSS_FILE = path.join(DATA_DIR, 'feishu-sent.json');
+const requireHere = createRequire(import.meta.url);
+let POOL = null;
+for (const f of ['./selection-pool.cjs', '/opt/chongfen/selection-pool.cjs']) {
+  try { POOL = requireHere(f); break; } catch (e) {}
+}
+if (!POOL) console.warn('[pool] 配方库未加载');
 try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
 
 function appendRecord(rec) {
@@ -352,6 +359,52 @@ function writeWorkflowFile(period, data) {
     fs.writeFileSync(wfFile(period), JSON.stringify(data, null, 2));
     return true;
   } catch (e) { return false; }
+}
+
+/* 按锚点配方自动选品：巅峰 1-4 各 1 件，进阶 1-4 各 2 件（二选一） */
+const STOCK_MAP = { 巅峰1: 1, 巅峰2: 6, 巅峰3: 8, 巅峰4: 15, 进阶1: 8, 进阶2: 10, 进阶3: 15, 进阶4: 18 };
+function readSelectionItems() {
+  for (const f of ['/var/www/chongfen/selection/data.json', path.join(DATA_DIR, 'selection.json')]) {
+    try {
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      const arr = Array.isArray(j) ? j : j.items || [];
+      if (arr.length) return arr;
+    } catch (e) {}
+  }
+  return [];
+}
+
+function suggestPool(period, start, end) {
+  if (!POOL) return { ok: false, error: '配方库未加载，请把 pool.js 部署到 /opt/chongfen/selection-pool.js' };
+  const items = readSelectionItems();
+  if (!items.length) return { ok: false, error: '选品库数据为空' };
+  const anchors = POOL.ANCHORS.b;
+  const filled = POOL.buildPool(items, 'b', { target: 0.88, excludeRecent: true, perTier: 2 });
+  const out = [];
+  const push = (poolName, tier) => {
+    const ids = filled[tier] || [];
+    const want = tier.startsWith('巅峰') ? 1 : 2;
+    ids.slice(0, want).forEach((id) => {
+      const it = items.find((x) => String(x.id) === String(id));
+      if (!it) return;
+      const anchorPrice = anchors[tier] || 0;
+      out.push({
+        pool: poolName,
+        grade: tier,
+        name: it.name,
+        price: Number(it.price) || 0,
+        anchor: anchorPrice,
+        diff: anchorPrice ? Math.round((Number(it.price) || 0) - anchorPrice) : 0,
+        lastPeriod: it.period || '',
+        img: it.img || '',
+        id: it.id,
+        stock: STOCK_MAP[tier] || 8,
+      });
+    });
+  };
+  ['巅峰1', '巅峰2', '巅峰3', '巅峰4'].forEach((t) => push('巅峰奖池', t));
+  ['进阶1', '进阶2', '进阶3', '进阶4'].forEach((t) => push('进阶奖池', t));
+  return { ok: true, period, start, end, anchorSet: 'b', anchors, items: out, count: out.length };
 }
 
 /* 配池守卫：档位齐全（巅峰 1-4 各≥1，进阶 1-4 各≥2）、有价有货、同池价格不倒挂 */
@@ -797,6 +850,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && (path === '/api/suggest' || path === '/suggest')) {
+    const p = String(url.searchParams.get('period') || '');
+    const sd = url.searchParams.get('start') || '';
+    const ed = url.searchParams.get('end') || '';
+    const out = suggestPool(p, sd, ed);
+    send(res, out.ok ? 200 : 400, out);
+    return;
+  }
+
   if (req.method === 'GET' && (path === '/api/activity' || path === '/activity')) {
     const cfg = readActivity();
     send(res, 200, { ok: true, config: cfg, pool: cfg ? poolSnapshot(cfg) : null });
@@ -901,6 +963,20 @@ const server = http.createServer(async (req, res) => {
         prizes: [],
         peakPrizes: [],
       };
+      if (Array.isArray(body.items) && body.items.length) {
+        for (const it of body.items) {
+          const row = {
+            name: String(it.name || '').slice(0, 80),
+            grade: String(it.grade || ''),
+            stock: Number(it.stock) || STOCK_MAP[String(it.grade || '')] || 8,
+            price: Number(it.price) || 0,
+            img: it.img || '',
+          };
+          if (!row.name || !row.price) continue;
+          if (String(row.grade).startsWith('巅峰')) fresh.peakPrizes.push(row);
+          else fresh.prizes.push(row);
+        }
+      }
       let wrote = false;
       try {
         writeActivity(fresh);
