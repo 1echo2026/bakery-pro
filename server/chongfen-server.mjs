@@ -1320,7 +1320,8 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && (path === '/api/periods' || path === '/periods')) {
     let files = [];
-    try { files = fs.readdirSync(path.join(DATA_DIR, 'settlements')).filter((f) => /\.json$/.test(f)); } catch (e) {}
+    let readErr = '';
+    try { files = fs.readdirSync(`${DATA_DIR}/settlements`).filter((f) => /\.json$/.test(f)); } catch (e) { readErr = String(e.message || e); }
     const list = files.map((f) => {
       const p = f.replace(/\.json$/, '');
       const s = readSettle(p) || {};
