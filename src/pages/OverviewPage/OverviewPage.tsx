@@ -472,6 +472,11 @@ export default function OverviewPage() {
   const [suggestOffset, setSuggestOffset] = useState(0);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoResult, setDemoResult] = useState<any>(null);
+  const [stats, setStats] = useState<any>(null);
+  const [nodeKey, setNodeKey] = useState<string>('');
+  const [nodeData, setNodeData] = useState<any>(null);
+  const [drawBusy, setDrawBusy] = useState(false);
+  const [drawRes, setDrawRes] = useState<any>(null);
   const [newPeriod, setNewPeriod] = useState({ period: '', start: '', end: '' });
   const [weeklyTasks, setWeeklyTasksState] = useState<DailyTask[]>(() => loadWeeklyTasks());
   const setWeeklyTasks = useCallback((updater: (prev: DailyTask[]) => DailyTask[]) => {
@@ -559,6 +564,37 @@ export default function OverviewPage() {
         <small>锚点 {p.anchor} · {p.lastPeriod || '历史'} · 备 {p.stock}</small>
       </div>
     );
+  };
+
+  // 打开节点详情抽屉
+  const openNode = (ns: any) => {
+    const p = (wfData && wfData.period) || wheelPeriod || '';
+    if (!p) return;
+    setNodeKey(ns.key);
+    setDrawRes(null);
+    fetch(`http://47.93.143.106/api/period/detail?period=${p}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j && j.ok) setNodeData(j); })
+      .catch(() => setNodeData(null));
+  };
+
+  const closeNode = () => { setNodeKey(''); setDrawRes(null); };
+
+  // 在抽奖节点里模拟抽一次
+  const doDemoDraw = (pool: 'peak' | 'normal') => {
+    const p = (wfData && wfData.period) || wheelPeriod || '';
+    if (!p || drawBusy) return;
+    setDrawBusy(true);
+    setDrawRes(null);
+    fetch('http://47.93.143.106/api/demo/draw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period: p, pool }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j) setDrawRes(j); setWfTick((n) => n + 1); setSettleTick((n) => n + 1); })
+      .catch(() => setDrawRes({ ok: false, error: '网络不通，去阿里云版抽' }))
+      .finally(() => setDrawBusy(false));
   };
 
   // 一键跑完演示：造数 → 推飞书 → 结算
@@ -771,6 +807,17 @@ export default function OverviewPage() {
       alive = false;
     };
   }, [wheelPeriod, wfTick]);
+
+  // 本期分池统计（巅峰 / 进阶）
+  useEffect(() => {
+    if (!wheelPeriod) return;
+    let alive = true;
+    fetch(`http://47.93.143.106/api/stats?period=${wheelPeriod}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (alive && j && j.ok) setStats(j); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [wheelPeriod, wfTick, settleTick]);
 
   // 接口配置：读取 & 持久化
   useEffect(() => {
@@ -1312,7 +1359,7 @@ export default function OverviewPage() {
                         <div
                           key={ns.key}
                           className={`wf-node${ns.done ? ' done' : ''}${wfData.next && wfData.next.key === ns.key ? ' current' : ''}`}
-                          onClick={() => wfGo(ns)}
+                          onClick={() => openNode(ns)}
                           title={ns.done ? `完成于 ${ns.at ? new Date(ns.at).toLocaleString('zh-CN') : ''}` : ns.hint}
                         >
                           <span className="wf-dot">{ns.done ? '✓' : i + 1}</span>
@@ -1375,6 +1422,227 @@ export default function OverviewPage() {
                 )}
               </div>
             </div>
+
+            {/* 本期分池数据 */}
+            {stats ? (
+              <div className="panel wf-stats">
+                <header>
+                  <h2>本期参与数据 · 第 {stats.period} 期</h2>
+                  <span className="sp"></span>
+                  <span className="wf-progress">{stats.total.records} 人次</span>
+                </header>
+                <div className="pad">
+                  <div className="stat-grid">
+                    {[
+                      { key: 'peak', label: '巅峰奖池', hint: `门槛 ≥ ${stats.thresholds.peak} 元`, d: stats.peak },
+                      { key: 'normal', label: '进阶奖池', hint: `门槛 ≥ ${stats.thresholds.normal} 元`, d: stats.normal },
+                    ].map((c: any) => (
+                      <div className={`stat-col stat-${c.key}`} key={c.key}>
+                        <div className="stat-head">
+                          <b>{c.label}</b>
+                          <small>{c.hint}</small>
+                        </div>
+                        <div className="kpi-row">
+                          <div className="kpi"><b>{c.d.people}</b><span>参与人数</span></div>
+                          <div className="kpi"><b>{c.d.records}</b><span>参与人次</span></div>
+                          <div className="kpi"><b>¥{Number(c.d.amount).toLocaleString('zh-CN')}</b><span>累计金额</span></div>
+                          <div className="kpi"><b>{c.d.orders}</b><span>累计单量</span></div>
+                        </div>
+                        <div className="stat-sub">
+                          通过 {c.d.pass} · 待核 {c.d.review} · 驳回 {c.d.reject} · 已发奖 {c.d.prizes} · 人均 ¥{Number(c.d.avg).toLocaleString('zh-CN')}
+                        </div>
+                        {(c.d.byBase || []).length ? (
+                          <div className="stat-bars">
+                            {c.d.byBase.slice(0, 6).map((b: any) => (
+                              <div className="bar-line" key={b.name}>
+                                <span className="bar-name">{b.name}</span>
+                                <span className="bar-track">
+                                  <span
+                                    className="bar-fill"
+                                    style={{ width: `${Math.max(6, (b.count / Math.max(1, c.d.byBase[0].count)) * 100)}%` }}
+                                  ></span>
+                                </span>
+                                <span className="bar-num">{b.count}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="stat-foot">
+                    合计 {stats.total.people} 人 / {stats.total.records} 人次 · 累计 ¥{Number(stats.total.amount).toLocaleString('zh-CN')} · 巅峰解锁率 {stats.total.peakUnlockRate}%
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* 节点详情抽屉 */}
+            {nodeKey ? (
+              <div className="node-mask" onClick={closeNode}>
+                <aside className="node-drawer" onClick={(e) => e.stopPropagation()}>
+                  <header>
+                    <h3>
+                      {wfData && wfData.steps ? (wfData.steps.find((x: any) => x.key === nodeKey) || {}).name : ''} · 明细
+                    </h3>
+                    <button className="node-x" onClick={closeNode}>✕</button>
+                  </header>
+                  <div className="node-body">
+                    {!nodeData ? (
+                      <p className="api-note">正在读取明细…</p>
+                    ) : (
+                      <>
+                        {nodeKey === 'created' && nodeData.activity ? (
+                          <dl className="kv">
+                            <dt>期数</dt><dd>第 {nodeData.activity.period} 期</dd>
+                            <dt>起止</dt><dd>{String(nodeData.activity.start || '').slice(0, 10)} → {String(nodeData.activity.end || '').slice(0, 10)}</dd>
+                            <dt>进阶门槛</dt><dd>{nodeData.activity.minAmount} 元</dd>
+                            <dt>巅峰门槛</dt><dd>{nodeData.activity.peakAmount} 元</dd>
+                            <dt>每号次数</dt><dd>{nodeData.activity.maxDraws} 次</dd>
+                            <dt>奖池名</dt><dd>{nodeData.activity.peakPoolName} / {nodeData.activity.poolName}</dd>
+                          </dl>
+                        ) : null}
+
+                        {nodeKey === 'pooled' ? (
+                          <>
+                            <div className={`node-tip${nodeData.guard && nodeData.guard.ok ? ' ok' : ' bad'}`}>
+                              {nodeData.guard && nodeData.guard.ok ? '✓ 配池守卫通过' : '✕ 配池守卫未通过'} · 共 {nodeData.guard ? nodeData.guard.total : 0} 件
+                            </div>
+                            <div className="prize-list">
+                              {(nodeData.prizes || []).map((x: any, i: number) => (
+                                <div className="prize-line" key={(x.id || i) + '-p'}>
+                                  <span className="pz-pool">{x.pool}</span>
+                                  <span className="pz-grade">{x.grade || '—'}</span>
+                                  <span className="pz-name">{x.name}</span>
+                                  <span className="pz-price">¥{x.price}</span>
+                                  <span className="pz-stock">库存 {x.stock == null ? '—' : x.stock}</span>
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        ) : null}
+
+                        {nodeKey === 'scripted' ? (
+                          <>
+                            <p className="node-para">两版话术（汇报版 / 社群版）由智能体按当期奖品清单生成，已同步到话术库。</p>
+                            <div className="phrase-mini">
+                              <b>汇报版</b>
+                              <span>👉【巅峰奖池】(1)-(4)　👉【进阶奖池】按等级列二选一</span>
+                              <b>社群版</b>
+                              <span>🔥 分等奖池 + 品类 emoji + 四/六字卖点</span>
+                            </div>
+                          </>
+                        ) : null}
+
+                        {nodeKey === 'published' || nodeKey === 'running' ? (
+                          <>
+                            <div className="node-kpis">
+                              <span>参与人数 <b>{nodeData.stats.total.people}</b></span>
+                              <span>参与人次 <b>{nodeData.stats.total.records}</b></span>
+                              <span>累计金额 <b>¥{Number(nodeData.stats.total.amount).toLocaleString('zh-CN')}</b></span>
+                            </div>
+                            <div className="draw-box">
+                              <div className="draw-title">🎯 模拟抽奖（会写入飞书并同步总览）</div>
+                              <div className="draw-btns">
+                                <button className="btn primary" disabled={drawBusy} onClick={() => doDemoDraw('peak')}>
+                                  巅峰池抽一次
+                                </button>
+                                <button className="btn" disabled={drawBusy} onClick={() => doDemoDraw('normal')}>
+                                  进阶池抽一次
+                                </button>
+                              </div>
+                              {drawBusy ? <div className="draw-loading">转盘转动中…</div> : null}
+                              {drawRes && drawRes.ok ? (
+                                <div className="draw-res">
+                                  {drawRes.prize.image ? <img src={drawRes.prize.image} alt={drawRes.prize.name} /> : null}
+                                  <div>
+                                    <b>{drawRes.prize.name}</b>
+                                    <small>{drawRes.prize.grade} · ¥{drawRes.prize.price} · 剩余 {drawRes.remaining == null ? '不限' : drawRes.remaining}</small>
+                                    <span>
+                                      得主 {drawRes.person.name}（{drawRes.person.base}）· ¥{Number(drawRes.person.amount).toLocaleString('zh-CN')} · {drawRes.person.phone}
+                                    </span>
+                                    <em className={drawRes.verdict === 'pass' ? 'ok' : ''}>{drawRes.verdict === 'pass' ? '审核通过' : drawRes.verdict === 'review' ? '待核' : '驳回'}</em>
+                                  </div>
+                                </div>
+                              ) : null}
+                              {drawRes && !drawRes.ok ? <div className="node-tip bad">✕ {drawRes.error}</div> : null}
+                            </div>
+                            <p className="node-para">
+                              <a className="inline-link" href={`http://47.93.143.106/wheel/?p=${nodeData.period}`} target="_blank" rel="noreferrer">打开正式抽奖页 →</a>
+                            </p>
+                          </>
+                        ) : null}
+
+                        {nodeKey === 'settled' ? (
+                          <div className="node-kpis col">
+                            <span>参与总人次 <b>{nodeData.settle.total}</b></span>
+                            <span>通过 <b>{nodeData.settle.pass}</b></span>
+                            <span>待核 <b>{nodeData.settle.review}</b></span>
+                            <span>驳回 <b>{nodeData.settle.reject}</b></span>
+                            <span>结算时间 <b>{nodeData.settle.settledAt ? new Date(nodeData.settle.settledAt).toLocaleString('zh-CN') : '—'}</b></span>
+                          </div>
+                        ) : null}
+
+                        {nodeKey === 'reviewed' ? (
+                          <>
+                            <div className="node-sub">待核 {(nodeData.pending || []).length} 条</div>
+                            {(nodeData.pending || []).map((x: any, i: number) => (
+                              <div className="review-line" key={'pd' + i}>
+                                <b>{x.name}</b> · {x.phone} · ¥{x.amount} · {x.prize}
+                                <small>{x.note}</small>
+                              </div>
+                            ))}
+                            <div className="node-sub">驳回 {(nodeData.rejected || []).length} 条</div>
+                            {(nodeData.rejected || []).map((x: any, i: number) => (
+                              <div className="review-line" key={'rj' + i}>
+                                <b>{x.name}</b> · {x.phone} · ¥{x.amount} · {x.prize}
+                                <small>{x.note}</small>
+                              </div>
+                            ))}
+                            {!(nodeData.pending || []).length && !(nodeData.rejected || []).length ? (
+                              <p className="node-para">本期没有待核或驳回记录，审核全部通过。</p>
+                            ) : null}
+                          </>
+                        ) : null}
+
+                        {nodeKey === 'closed' ? (
+                          <>
+                            <div className="node-kpis col">
+                              <span>采购表 <b>{nodeData.tables.purchase}</b> 行</span>
+                              <span>领取表 <b>{nodeData.tables.claim}</b> 行</span>
+                              <span>成本表 <b>{nodeData.tables.cost}</b> 行</span>
+                            </div>
+                            <div className="export-btns">
+                              {[
+                                { type: 'purchase', label: '采购表' },
+                                { type: 'claim', label: '领取表' },
+                                { type: 'cost', label: '成本表' },
+                              ].map((t: any) => (
+                                <a
+                                  className="btn"
+                                  key={t.type}
+                                  href={`http://47.93.143.106/api/tables?period=${nodeData.period}&type=${t.type}&format=csv`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  ↓ 导出{t.label} CSV
+                                </a>
+                              ))}
+                            </div>
+                          </>
+                        ) : null}
+
+                        {wfData && wfData.steps && !(wfData.steps.find((x: any) => x.key === nodeKey) || {}).done ? (
+                          <button className="btn primary node-done" onClick={() => { const st = wfData.steps.find((x: any) => x.key === nodeKey); if (st && st.manualOnly) markWfStep(st.key); else if (st) wfGo(st); closeNode(); }}>
+                            标记本节点完成 →
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                </aside>
+              </div>
+            ) : null}
 
             {/* Toolchain */}
             <div className="toolchain">

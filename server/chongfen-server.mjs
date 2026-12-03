@@ -1065,6 +1065,189 @@ function restartPeriod(period, opts) {
   return { ok: true, period: p, removedRecords: removed, keptRecords: kept, feishu: opts && opts.clearFeishu === false ? { skipped: true } : null };
 }
 
+
+// —— 本期分池统计（总览可视化用）——
+function poolKeyOf(v) {
+  const t = String(v || '');
+  if (t.includes('峰') || t === 'peak') return 'peak';
+  return 'normal';
+}
+
+function periodStats(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  const recs = periodRecords(p);
+  const abase = auditOpts();
+  const aopts = {
+    ...abase,
+    start: (act && (act.start || act.startAt)) || abase.start,
+    end: (act && (act.end || act.endAt)) || abase.end,
+  };
+  const seenPhone = new Map();
+  const seenPrize = new Map();
+  const rows = recs.map((r) => {
+    let a = { verdict: 'pass', text: '' };
+    try { a = auditOne(r, aopts, seenPhone, seenPrize); } catch (e) {}
+    return { ...r, verdict: a.verdict, note: a.text };
+  });
+  const empty = { records: 0, people: 0, amount: 0, orders: 0, pass: 0, review: 0, reject: 0, prizes: 0, avg: 0, byBase: [], byPrize: [], peakUnlock: 0 };
+  const build = (list) => {
+    if (!list.length) return { ...empty };
+    const people = new Set(list.map((r) => String(r.phone || '')));
+    const amount = list.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const by = {};
+    for (const r of list) {
+      const b = String(r.base || '未填');
+      by[b] = (by[b] || 0) + 1;
+    }
+    const byPrize = {};
+    for (const r of list) {
+      if (r.verdict !== 'pass') continue;
+      const n = String(r.prize || '未定');
+      byPrize[n] = (byPrize[n] || 0) + 1;
+    }
+    const top = (o, k) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, count]) => ({ name, count }));
+    return {
+      records: list.length,
+      people: people.size,
+      amount: +amount.toFixed(2),
+      orders: list.length,
+      pass: list.filter((r) => r.verdict === 'pass').length,
+      review: list.filter((r) => r.verdict === 'review').length,
+      reject: list.filter((r) => r.verdict === 'reject').length,
+      prizes: list.filter((r) => r.verdict === 'pass' && r.prize).length,
+      avg: people.size ? +(amount / people.size).toFixed(2) : 0,
+      byBase: top(by),
+      byPrize: top(byPrize),
+    };
+  };
+  const peak = rows.filter((r) => poolKeyOf(r.pool) === 'peak');
+  const normal = rows.filter((r) => poolKeyOf(r.pool) === 'normal');
+  const total = build(rows);
+  const unlockRate = total.people ? +((peak.length ? new Set(peak.map((r) => r.phone)).size : 0) / total.people * 100).toFixed(1) : 0;
+  return {
+    ok: true,
+    period: p,
+    start: (act && act.start) || '',
+    end: (act && act.end) || '',
+    thresholds: {
+      peak: Number(act && act.peakAmount != null ? act.peakAmount : 20000),
+      normal: Number(act && act.minAmount != null ? act.minAmount : 999),
+    },
+    peak: build(peak),
+    normal: build(normal),
+    total: { ...total, peakUnlockRate: unlockRate },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+// —— 单期全量数据（给 agent 查询）——
+function periodDetail(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  const settle = readSettle(p) || {};
+  const stats = periodStats(p);
+  const guard = poolGuard(act);
+  const prizes = [
+    ...(((act && act.peakPrizes) || []).map((x) => ({ ...x, pool: '巅峰' }))),
+    ...(((act && act.prizes) || []).map((x) => ({ ...x, pool: '进阶' }))),
+  ];
+  const t = tableRows(p);
+  return {
+    ok: true,
+    period: p,
+    activity: act ? {
+      period: act.period, start: act.start, end: act.end,
+      minAmount: act.minAmount, peakAmount: act.peakAmount, maxDraws: act.maxDraws,
+      poolName: act.poolName, peakPoolName: act.peakPoolName,
+    } : null,
+    workflow: workflowState(p),
+    guard,
+    prizes,
+    stats,
+    settle: { total: settle.total || 0, pass: settle.pass || 0, review: settle.review || 0, reject: settle.reject || 0, settledAt: settle.settledAt || null },
+    pending: (settle.pending || []).slice(0, 40),
+    rejected: (settle.rejected || []).slice(0, 40),
+    tables: { purchase: t.purchase.rows.length, claim: t.claim.rows.length, cost: t.cost.rows.length },
+  };
+}
+
+// —— 模拟抽奖（演示：忽略活动起止时间，按概率发奖）——
+async function demoDraw(period, body) {
+  const act = readActivity();
+  if (!act) return { ok: false, error: '还没有活动配置' };
+  const p = String(period || act.period || '');
+  if (String(act.period) !== p) return { ok: false, error: `当前期是第 ${act.period} 期` };
+  const pool = body && body.pool === 'peak' ? 'peak' : 'normal';
+  const list = pool === 'peak' ? (act.peakPrizes || []) : (act.prizes || []);
+  if (!list.length) return { ok: false, error: '这一池还没配奖品' };
+  const recs = periodRecords(p);
+  const issued = (name) => recs.filter((r) => String(r.prize || '') === String(name)).length;
+  const avail = list.filter((x) => x.stock == null || Number(x.stock) - issued(x.name) > 0);
+  if (!avail.length) return { ok: false, error: '这一池奖品发完了，先补库存' };
+  const totalProb = avail.reduce((s, x) => s + Math.max(0, Number(x.prob) || 0), 0);
+  let rnd = Math.random() * (totalProb > 0 ? totalProb : avail.length);
+  let picked = avail[avail.length - 1];
+  if (totalProb > 0) {
+    for (const x of avail) {
+      rnd -= Math.max(0, Number(x.prob) || 0);
+      if (rnd <= 0) { picked = x; break; }
+    }
+  } else {
+    picked = avail[Math.floor(Math.random() * avail.length)];
+  }
+  const NAMES = ['林清和', '周雨桐', '许一诺', '陈嘉禾', '孟思远', '赵语晨', '沈则言', '高子墨', '何亦然', '苏木白'];
+  const BASES = ['郑州', '武汉', '成都', '西安', '北京', '新乡', '合肥'];
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const pad = (n) => String(n).padStart(2, '0');
+  const dayStart = new Date(String(act.start || '').slice(0, 10) + 'T00:00:00+08:00').getTime() || Date.now();
+  const dayEnd = new Date(String(act.end || '').slice(0, 10) + 'T23:59:59+08:00').getTime() || Date.now();
+  const span = Math.max(0, dayEnd - dayStart);
+  const tms = Math.min(dayEnd, dayStart + Math.round(Math.random() * span));
+  const d = new Date(tms);
+  const amount = pool === 'peak'
+    ? Math.round(Number(act.peakAmount || 20000) * (1 + Math.random() * 0.9) / 100) * 100
+    : Math.round(Number(act.minAmount || 999) * (3 + Math.random() * 12) / 10) * 100;
+  const phone = '1' + pick(['38', '39', '58', '86', '77', '99']) + String(Math.floor(Math.random() * 90000000) + 10000000);
+  const record = {
+    requestId: 'live-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+    period: p,
+    pool: pool === 'peak' ? 'peak' : 'normal',
+    poolName: pool === 'peak' ? (act.peakPoolName || '巅峰奖池') : (act.poolName || '进阶奖池'),
+    prizeId: picked.id || '',
+    prize: picked.name || '',
+    option: picked.grade || '',
+    name: pick(NAMES),
+    base: pick(BASES),
+    phone,
+    gonghao: 'DEMO' + String(Math.floor(Math.random() * 9000) + 1000),
+    amount,
+    timeText: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+    timeMs: tms,
+    source: 'demo-live',
+    demo: lastDemoBatch() || 'demo-live',
+    verdict: 'pass',
+  };
+  appendRecord(record);
+  const abase = auditOpts();
+  let verdict = 'pass';
+  try { verdict = auditOne(record, { ...abase, start: act.start, end: act.end }, new Map(), new Map()).verdict; } catch (e) {}
+  record.verdict = verdict;
+  enqueueFeishu(record, { auditStatus: verdict, auditNote: '模拟抽奖' });
+  try { await flushFeishu(); } catch (e) {}
+  settlePeriod(p);
+  return {
+    ok: true,
+    period: p,
+    pool,
+    poolName: record.poolName,
+    prize: { name: picked.name, grade: picked.grade || '', price: picked.price, image: imgOfName(picked.name) },
+    person: { name: record.name, base: record.base, phone, gonghao: record.gonghao, amount },
+    remaining: picked.stock == null ? null : Math.max(0, Number(picked.stock) - (issued(picked.name) + 1)),
+    verdict,
+  };
+}
+
 // ===== 路由 =====
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -1121,6 +1304,30 @@ const server = http.createServer(async (req, res) => {
     const saved = period ? readSettle(period) : null;
     const data = saved || (period ? settlePeriod(period) : null);
     send(res, 200, data ? { ok: true, ...data, cached: Boolean(saved) } : { ok: false, error: '活动未配置' });
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/stats' || path === '/stats')) {
+    send(res, 200, periodStats(url.searchParams.get('period') || ''));
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/period/detail' || path === '/period/detail')) {
+    const out = periodDetail(url.searchParams.get('period') || '');
+    send(res, 200, out);
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/periods' || path === '/periods')) {
+    let files = [];
+    try { files = fs.readdirSync(path.join(DATA_DIR, 'settlements')).filter((f) => /\.json$/.test(f)); } catch (e) {}
+    const list = files.map((f) => {
+      const p = f.replace(/\.json$/, '');
+      const s = readSettle(p) || {};
+      return { period: p, total: s.total || 0, pass: s.pass || 0, review: s.review || 0, reject: s.reject || 0, start: s.start || '', end: s.end || '', settledAt: s.settledAt || '' };
+    });
+    const cur = readActivity();
+    send(res, 200, { ok: true, current: cur ? String(cur.period) : '', settlements: list });
     return;
   }
 
@@ -1221,6 +1428,12 @@ const server = http.createServer(async (req, res) => {
   try {
     if (path === '/api/demo/run' || path === '/demo/run') {
       const out = await demoRun(body.period, body);
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/demo/draw' || path === '/demo/draw') {
+      const out = await demoDraw(body.period, body);
       send(res, out.ok ? 200 : 400, out);
       return;
     }
