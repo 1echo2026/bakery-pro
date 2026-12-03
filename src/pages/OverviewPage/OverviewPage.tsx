@@ -477,6 +477,9 @@ export default function OverviewPage() {
   const [nodeData, setNodeData] = useState<any>(null);
   const [drawBusy, setDrawBusy] = useState(false);
   const [drawRes, setDrawRes] = useState<any>(null);
+  const [scriptData, setScriptData] = useState<any>(null);
+  const [scriptBusy, setScriptBusy] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string>('');
   const [newPeriod, setNewPeriod] = useState({ period: '', start: '', end: '' });
   const [weeklyTasks, setWeeklyTasksState] = useState<DailyTask[]>(() => loadWeeklyTasks());
   const setWeeklyTasks = useCallback((updater: (prev: DailyTask[]) => DailyTask[]) => {
@@ -566,12 +569,51 @@ export default function OverviewPage() {
     );
   };
 
+  // 读取两版话术（force=true 重新生成）
+  const loadScript = (force: boolean) => {
+    const p = (wfData && wfData.period) || wheelPeriod || '';
+    if (!p) return;
+    setScriptBusy(true);
+    fetch(`http://47.93.143.106/api/script?period=${p}${force ? '&force=1' : ''}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j && j.ok) { setScriptData(j); if (force) setWfTick((n) => n + 1); } })
+      .catch(() => {})
+      .finally(() => setScriptBusy(false));
+  };
+
+  const copyScript = (text: string, key?: string) => {
+    const done = () => {
+      setCopiedKey(key || 'report');
+      setTimeout(() => setCopiedKey(''), 1600);
+    };
+    const fallback = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) {}
+      done();
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
+  };
+
   // 打开节点详情抽屉
   const openNode = (ns: any) => {
     const p = (wfData && wfData.period) || wheelPeriod || '';
     if (!p) return;
     setNodeKey(ns.key);
     setDrawRes(null);
+    if (ns.key === 'scripted') loadScript(false);
     fetch(`http://47.93.143.106/api/period/detail?period=${p}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (j && j.ok) setNodeData(j); })
@@ -1524,13 +1566,31 @@ export default function OverviewPage() {
 
                         {nodeKey === 'scripted' ? (
                           <>
-                            <p className="node-para">两版话术（汇报版 / 社群版）由智能体按当期奖品清单生成，已同步到话术库。</p>
-                            <div className="phrase-mini">
-                              <b>汇报版</b>
-                              <span>👉【巅峰奖池】(1)-(4)　👉【进阶奖池】按等级列二选一</span>
-                              <b>社群版</b>
-                              <span>🔥 分等奖池 + 品类 emoji + 四/六字卖点</span>
-                            </div>
+                            {scriptBusy && !scriptData ? <p className="api-note">正在生成话术…</p> : null}
+                            {scriptData ? (
+                              <>
+                                <div className="script-head">
+                                  <b>当期：{String(scriptData.start || '').slice(5, 10)} → {String(scriptData.end || '').slice(5, 10)}</b>
+                                  <button className="btn demo-clear" onClick={() => loadScript(true)} disabled={scriptBusy}>
+                                    {scriptBusy ? '生成中…' : '↻ 重新生成'}
+                                  </button>
+                                </div>
+
+                                <div className="script-block">
+                                  <div className="script-title">
+                                    汇报版 <button className="script-copy" onClick={() => copyScript(scriptData.report, 'report')}>{copiedKey === 'report' ? '✓ 已复制' : '复制'}</button>
+                                  </div>
+                                  <pre className="script-pre">{scriptData.report}</pre>
+                                </div>
+
+                                <div className="script-block">
+                                  <div className="script-title">
+                                    社群版 <button className="script-copy" onClick={() => copyScript(scriptData.community, 'community')}>{copiedKey === 'community' ? '✓ 已复制' : '复制'}</button>
+                                  </div>
+                                  <pre className="script-pre">{scriptData.community}</pre>
+                                </div>
+                              </>
+                            ) : null}
                           </>
                         ) : null}
 

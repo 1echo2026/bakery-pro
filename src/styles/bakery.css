@@ -3023,3 +3023,27 @@
 .bakery-app .review-line small { color: #9b8574; }
 .bakery-app .export-btns { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .bakery-app .node-done { margin-top: 16px; width: 100%; }
+
+/* 话术全文 */
+.bakery-app .script-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.bakery-app .script-head b { font-size: 12px; color: #7a6250; }
+.bakery-app .script-block { margin-bottom: 12px; }
+.bakery-app .script-title { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8a5a30; margin-bottom: 5px; }
+.bakery-app .script-copy { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid #e3d5c3; background: #fff; color: #8a5a30; cursor: pointer; }
+.bakery-app .script-copy:hover { background: #fdf6ec; }
+.bakery-app .script-pre {
+  margin: 0;
+  padding: 10px 11px;
+  background: #fdf8f2;
+  border: 1px solid #f0e3d6;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: #5c4634;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  max-height: 300px;
+  overflow: auto;
+}
+
