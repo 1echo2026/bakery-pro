@@ -2984,7 +2984,7 @@
 
 /* 节点详情抽屉 */
 .bakery-app .node-mask { position: fixed; inset: 0; background: rgba(40, 28, 18, 0.28); z-index: 60; display: flex; justify-content: flex-end; }
-.bakery-app .node-drawer { width: 430px; max-width: 92vw; height: 100%; background: #fffdfa; box-shadow: -12px 0 32px rgba(60, 40, 20, 0.14); display: flex; flex-direction: column; animation: nodeIn 2.2s cubic-bezier(.2,.8,.2,1); }
+.bakery-app .node-drawer { width: 430px; max-width: 92vw; height: 100%; background: #fffdfa; box-shadow: -12px 0 32px rgba(60, 40, 20, 0.14); display: flex; flex-direction: column; animation: nodeIn .22s ease-out; }
 @keyframes nodeIn { from { transform: translateX(28px); opacity: .6; } to { transform: none; opacity: 1; } }
 .bakery-app .node-drawer header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #f0e5db; }
 .bakery-app .node-drawer header h3 { font-size: 14px; color: #5a3f2a; }

@@ -1731,7 +1731,7 @@ export default function OverviewPage() {
                           </>
                         ) : null}
 
-                        {wfData && wfData.steps && !(wfData.steps.find((x: any) => x.key === nodeKey) || {}).done ? (
+                        {wfData && wfData.steps && nodeKey !== 'reviewed' && !(wfData.steps.find((x: any) => x.key === nodeKey) || {}).done ? (
                           <button className="btn primary node-done" onClick={() => { const st = wfData.steps.find((x: any) => x.key === nodeKey); if (st && st.manualOnly) markWfStep(st.key); else if (st) wfGo(st); closeNode(); }}>
                             标记本节点完成 →
                           </button>
