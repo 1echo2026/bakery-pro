@@ -70,7 +70,31 @@ function broadcast(event, data) {
   }
 }
 
+// ===== 奖品图：奖池配置没带图时，按名称回查选品库 =====
+let selCache = { at: 0, map: {} };
+function selectionImages() {
+  if (Date.now() - selCache.at < 60 * 1000) return selCache.map;
+  const map = {};
+  try {
+    const d = JSON.parse(fs.readFileSync('/var/www/chongfen/selection/data.json', 'utf8'));
+    for (const it of (d.items || [])) {
+      if (it && it.name && it.img) map[String(it.name).trim()] = String(it.img);
+    }
+  } catch (e) {}
+  selCache = { at: Date.now(), map };
+  return map;
+}
+function imgOfName(name) {
+  const m = selectionImages();
+  const n = String(name || '').trim();
+  if (!n) return '';
+  if (m[n]) return m[n];
+  const key = Object.keys(m).find((x) => x.includes(n) || n.includes(x));
+  return key ? m[key] : '';
+}
+
 function poolSnapshot(cfg) {
+
   const recs = readRecords();
   const cnt = {};
   for (const r of recs) {
@@ -188,8 +212,11 @@ function auditOne(r, opts, seenPhone, seenPrize) {
   if (base && !BASES.includes(base)) add('reject', `基地不在名单内：${base}`);
 
   const day = dayOf(r);
-  if (opts.start && day && day < opts.start) add('reject', `早于活动开始日（${day}）`);
-  if (opts.end && day && day > opts.end) add('reject', `晚于活动结束日（${day}）`);
+  const dayKey = (v) => String(v || '').slice(0, 10);
+  const startDay = dayKey(opts.start);
+  const endDay = dayKey(opts.end);
+  if (startDay && day && day < startDay) add('reject', `早于活动开始日（${startDay}）`);
+  if (endDay && day && day > endDay) add('reject', `晚于活动结束日（${endDay}）`);
   if (!day) add('review', '缺少中奖时间');
 
   if (phone) {
@@ -221,7 +248,242 @@ function auditOne(r, opts, seenPhone, seenPrize) {
   return { verdict, reasons, text: reasons.join('；') || '全部规则通过' };
 }
 
+// ===== 结算 + 三张表（采购 / 领取 / 成本）=====
+const SETTLE_DIR = path.join(DATA_DIR, 'settlements');
+const settleFile = (period) => path.join(SETTLE_DIR, `${String(period).replace(/[^\w.\-]/g, '_') || 'all'}.json`);
+
+function readSettle(period) {
+  try { return JSON.parse(fs.readFileSync(settleFile(period), 'utf8')); } catch (e) { return null; }
+}
+
+function periodRecords(period) {
+  return readRecords().filter((r) => String(r.period || '') === String(period || ''));
+}
+
+function settlePeriod(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  if (!p) return { ok: false, error: '缺少期数' };
+  const base = auditOpts();
+  const opts = {
+    ...base,
+    start: (act && (act.start || act.startAt)) || base.start,
+    end: (act && (act.end || act.endAt)) || base.end,
+  };
+  const recs = periodRecords(p);
+  const seenPhone = new Map();
+  const seenPrize = new Map();
+  const all = recs.map((r) => {
+    const a = auditOne(r, opts, seenPhone, seenPrize);
+    return {
+      requestId: String(r.requestId || ''),
+      name: String(r.name || ''),
+      base: String(r.base || ''),
+      phone: String(r.phone || ''),
+      gonghao: String(r.gonghao || ''),
+      pool: String(r.pool || ''),
+      grade: String(r.grade || r.option || ''),
+      prize: String(r.prize || ''),
+      amount: Number(r.amount) || 0,
+      timeText: String(r.timeText || r.time || ''),
+      verdict: a.verdict,
+      note: a.text,
+    };
+  });
+  const pass = all.filter((x) => x.verdict === 'pass');
+  const review = all.filter((x) => x.verdict === 'review');
+  const reject = all.filter((x) => x.verdict === 'reject');
+  const tally = (list, key) => {
+    const m = {};
+    for (const r of list) m[key(r)] = (m[key(r)] || 0) + 1;
+    return m;
+  };
+  const summary = {
+    ok: true,
+    period: p,
+    settledAt: new Date().toISOString(),
+    start: (act && (act.start || act.startAt)) || '',
+    end: (act && (act.end || act.endAt)) || '',
+    total: all.length,
+    pass: pass.length,
+    review: review.length,
+    reject: reject.length,
+    byPrize: tally(pass, (r) => r.prize || '未填奖品'),
+    byBase: tally(pass, (r) => r.base || '未填基地'),
+    byGrade: tally(pass, (r) => r.grade || '未填等级'),
+    winners: pass,
+    pending: review,
+    rejected: reject.map((r) => ({ name: r.name, phone: r.phone, prize: r.prize, note: r.note })),
+  };
+  try {
+    fs.mkdirSync(SETTLE_DIR, { recursive: true });
+    fs.writeFileSync(settleFile(p), JSON.stringify(summary, null, 2));
+  } catch (e) { console.error('[settle] 写快照失败', e.message); }
+  return summary;
+}
+
+/* ===== 工作流：一期活动 = 一个实例 ===== */
+const WF_DIR = path.join(DATA_DIR, 'workflows');
+const wfFile = (period) => path.join(WF_DIR, `${String(period).replace(/[^\w.\-]/g, '_') || 'all'}.json`);
+const WF_STEPS = [
+  { key: 'created', name: '建期', hint: '期数与起止时间' },
+  { key: 'pooled', name: '配池', hint: '本期奖池清单' },
+  { key: 'scripted', name: '话术', hint: '汇报版 + 社群版' },
+  { key: 'published', name: '下发', hint: '奖池写入服务端' },
+  { key: 'running', name: '抽奖', hint: '活动期内运行' },
+  { key: 'settled', name: '结算', hint: '自动审核出快照' },
+  { key: 'reviewed', name: '复核', hint: '待核记录处理完' },
+  { key: 'closed', name: '出表', hint: '采购 / 领取 / 成本' },
+];
+
+function readWorkflowFile(period) {
+  try { return JSON.parse(fs.readFileSync(wfFile(period), 'utf8')); } catch (e) { return null; }
+}
+
+function writeWorkflowFile(period, data) {
+  try {
+    fs.mkdirSync(WF_DIR, { recursive: true });
+    fs.writeFileSync(wfFile(period), JSON.stringify(data, null, 2));
+    return true;
+  } catch (e) { return false; }
+}
+
+function workflowState(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  if (!p) return { ok: false, error: '还没有活动配置' };
+  const saved = readWorkflowFile(p) || {};
+  const manual = saved.steps || {};
+  const settle = readSettle(p);
+  const recs = periodRecords(p);
+  const now = Date.now();
+  const dayStart = (v) => (v ? new Date(String(v).slice(0, 10) + 'T00:00:00+08:00').getTime() : 0);
+  const startMs = dayStart(act && act.start);
+  const endMs = act && act.end ? new Date(String(act.end).slice(0, 10) + 'T23:59:59+08:00').getTime() : 0;
+  const prizeCount = ((act && act.prizes) || []).length + ((act && act.peakPrizes) || []).length;
+  const inPeriod = !!(act && String(act.period || '') === p);
+  const auto = {
+    created: inPeriod,
+    pooled: inPeriod && prizeCount >= 8,
+    published: inPeriod && !!act.start,
+    running: inPeriod && startMs > 0 && now >= startMs && (!endMs || now <= endMs),
+    settled: !!settle,
+    reviewed: !!settle && Number(settle.review || 0) === 0,
+  };
+  const steps = WF_STEPS.map((s) => {
+    const m = manual[s.key] || {};
+    const manualOnly = s.key === 'scripted' || s.key === 'closed';
+    const done = manualOnly ? !!m.at : (!!auto[s.key] || !!m.at);
+    return {
+      key: s.key,
+      name: s.name,
+      hint: s.hint,
+      done,
+      manualOnly,
+      at: m.at || (s.key === 'settled' && settle && settle.settledAt ? settle.settledAt : null),
+      by: m.at ? 'manual' : (auto[s.key] ? 'auto' : ''),
+      detail: m.detail || '',
+    };
+  });
+  const doneCount = steps.filter((s) => s.done).length;
+  const next = steps.find((s) => !s.done) || null;
+  return {
+    ok: true,
+    period: p,
+    start: (act && act.start) || '',
+    end: (act && act.end) || '',
+    prizeCount,
+    totals: {
+      records: recs.length,
+      pass: settle ? Number(settle.pass || 0) : 0,
+      review: settle ? Number(settle.review || 0) : 0,
+      reject: settle ? Number(settle.reject || 0) : 0,
+      settledAt: settle ? settle.settledAt : null,
+    },
+    steps,
+    doneCount,
+    totalSteps: steps.length,
+    next,
+    updatedAt: saved.updatedAt || null,
+  };
+}
+
+function markWorkflowStep(period, step, detail, isGate) {
+  if (!WF_STEPS.some((s) => s.key === step)) return { ok: false, error: '未知节点：' + step };
+  const p = String(period || '');
+  if (!p) return { ok: false, error: '缺少期数' };
+  const cur = readWorkflowFile(p) || { period: p, steps: {} };
+  cur.period = p;
+  cur.steps = cur.steps || {};
+  cur.steps[step] = {
+    at: new Date().toISOString(),
+    detail: String(detail || ''),
+    gate: !!isGate,
+  };
+  cur.updatedAt = new Date().toISOString();
+  if (!writeWorkflowFile(p, cur)) return { ok: false, error: '写入失败' };
+  return { ok: true, state: workflowState(p) };
+}
+
+const csvEsc = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+function csvOf(head, rows) {
+  return '\uFEFF' + head.map(csvEsc).join(',') + '\n' + rows.map((r) => r.map(csvEsc).join(',')).join('\n') + '\n';
+}
+
+function tableRows(period) {
+  const sum = readSettle(period) || settlePeriod(period);
+  const act = readActivity();
+  const p = String(period || sum.period || '');
+  const poolList = [
+    ...(((act && act.peakPrizes) || []).map((x) => ({ ...x, poolName: (act && act.peakPoolName) || '巅峰奖池', pool: '巅峰' }))),
+    ...(((act && act.prizes) || []).map((x) => ({ ...x, poolName: (act && act.poolName) || '进阶奖池', pool: '进阶' }))),
+  ];
+  const issued = sum.byPrize || {};
+  const purch = poolList.map((x) => {
+    const qty = x.stock == null ? '' : Number(x.stock);
+    const price = x.price == null ? '' : Number(x.price);
+    return [p, x.pool, x.grade || '', x.name || '', price, qty, price === '' || qty === '' ? '' : +(price * qty).toFixed(2)];
+  });
+  const claim = (sum.winners || []).map((w) => [
+    p, w.name, w.base, w.phone, w.gonghao, w.pool, w.grade, w.prize, w.amount, w.timeText, '通过', w.note,
+  ]);
+  const cost = poolList.map((x) => {
+    const qty = x.stock == null ? '' : Number(x.stock);
+    const price = x.price == null ? '' : Number(x.price);
+    const got = Number(issued[x.name] || 0);
+    const prob = x.prob == null ? '' : Number(x.prob) / 100;
+    return [
+      `${p} 期`, sum.start && sum.end ? `${sum.start} ~ ${sum.end}` : '', x.poolName, x.grade || '', x.name || '',
+      price, qty, prob, price === '' || qty === '' ? '' : +(price * qty).toFixed(2), got, price === '' ? '' : +(price * got).toFixed(2),
+    ];
+  });
+  return {
+    sum,
+    purchase: { head: ['期数', '奖池', '奖项', '奖品', '采购价', '数量', '小计'], rows: purch },
+    claim: { head: ['期数', '姓名', '基地', '手机号', '工号', '奖池', '奖项等级', '奖品', '金额', '抽奖时间', '审核状态', '备注'], rows: claim },
+    cost: { head: ['特权设置', '时间', '奖池', '奖项', '奖品', '采购价', '数量', '比例', '预期成本', '实际发放数量', '实际花费'], rows: cost },
+  };
+}
+
+// 活动到点自动结算（每 60 秒检查一次，同一期只跑一次）
+let autoSettledPeriod = '';
+setInterval(() => {
+  const act = readActivity();
+  if (!act) return;
+  const endRaw = act.end || act.endAt || '';
+  const endTs = Date.parse(endRaw);
+  if (!endTs || Date.now() < endTs) return;
+  const p = String(act.period || '');
+  if (!p || autoSettledPeriod === p) return;
+  try {
+    settlePeriod(p);
+    autoSettledPeriod = p;
+    console.log('[settle] 自动结算完成 period=' + p);
+  } catch (e) { console.error('[settle] 自动结算失败', e.message); }
+}, 60 * 1000);
+
 function safeJson(s) {
+
   try {
     return JSON.parse(s);
   } catch (e) {
@@ -315,6 +577,7 @@ function writeSent(set) {
   try { fs.writeFileSync(FSS_FILE, JSON.stringify([...set].slice(-8000))); } catch (e) {}
 }
 let flushBusy = false;
+let flushTimer = null;
 let lastFlush = { at: '', pushed: 0, failed: 0, error: '未开始' };
 
 function enqueueFeishu(rec, extra) {
@@ -322,7 +585,7 @@ function enqueueFeishu(rec, extra) {
   try {
     fs.appendFileSync(FSQ_FILE, JSON.stringify({ rec, extra: extra || {}, at: new Date().toISOString() }) + '\n');
   } catch (e) { return false; }
-  flushFeishu().catch(() => {});
+  if (!flushTimer) flushTimer = setTimeout(() => { flushTimer = null; flushFeishu().catch(() => {}); }, 400);
   return true;
 }
 
@@ -334,27 +597,37 @@ async function flushFeishu() {
   try {
     let lines = [];
     try { lines = fs.readFileSync(FSQ_FILE, 'utf8').split('\n').filter(Boolean); } catch (e) { lines = []; }
-    const rest = [];
     const sent = readSent();
+    const done = new Set();
     let dead = false;
     for (const line of lines) {
-      if (dead) { rest.push(line); continue; }
+      if (dead) break;
       let item;
       try { item = JSON.parse(line); } catch (e) { continue; }
       const rid = item.rec && item.rec.requestId;
-      if (rid && sent.has(rid)) { pushed++; continue; }
+      if (rid && sent.has(rid)) { pushed++; done.add(rid); continue; }
       try {
         await writeRecord(item.rec, item.extra || {});
-        if (rid) sent.add(rid);
+        if (rid) { sent.add(rid); done.add(rid); }
         pushed++;
       } catch (e) {
         failed++; err = String(e.message || e);
-        rest.push(line);
         dead = true; // 首个失败就停，避免整批重复打飞书
       }
     }
     writeSent(sent);
-    try { fs.writeFileSync(FSQ_FILE, rest.length ? rest.join('\n') + '\n' : ''); } catch (e) {}
+    /* 只删除已成功的行；flush 期间新 append 的行会被保留 */
+    try {
+      const current = fs.readFileSync(FSQ_FILE, 'utf8').split('\n').filter(Boolean);
+      const keep = current.filter((l) => {
+        try {
+          const it = JSON.parse(l);
+          const rid = it.rec && it.rec.requestId;
+          return !(rid && done.has(rid));
+        } catch (e) { return false; }
+      });
+      fs.writeFileSync(FSQ_FILE, keep.length ? keep.join('\n') + '\n' : '');
+    } catch (e) {}
     lastFlush = { at: new Date().toISOString(), pushed, failed, error: err };
   } catch (e) {
     lastFlush = { at: new Date().toISOString(), pushed, failed, error: String(e.message || e) };
@@ -441,6 +714,43 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && (path === '/api/settle' || path === '/settle')) {
+    const period = url.searchParams.get('period') || '';
+    const saved = period ? readSettle(period) : null;
+    const data = saved || (period ? settlePeriod(period) : null);
+    send(res, 200, data ? { ok: true, ...data, cached: Boolean(saved) } : { ok: false, error: '活动未配置' });
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/workflow' || path === '/workflow')) {
+    const period = url.searchParams.get('period') || (readActivity() && readActivity().period) || '';
+    send(res, 200, workflowState(period));
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/tables' || path === '/tables')) {
+    const period = url.searchParams.get('period') || '';
+    const type = String(url.searchParams.get('type') || 'purchase');
+    const format = String(url.searchParams.get('format') || 'json');
+    const t = tableRows(period);
+    const key = ['purchase', 'claim', 'cost'].includes(type) ? type : 'purchase';
+    const tb = t[key];
+    if (format === 'csv') {
+      const name = { purchase: '采购表', claim: '领取表', cost: '成本表' }[key];
+      const periodTag = String(period || t.sum.period || 'all').replace(/[^\w.\-]/g, '_') || 'all';
+      const csv = csvOf(tb.head, tb.rows);
+      res.writeHead(200, {
+        ...CORS,
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(name + '-' + periodTag)}.csv"`,
+      });
+      res.end(csv);
+      return;
+    }
+    send(res, 200, { ok: true, type: key, period: period || t.sum.period, head: tb.head, rows: tb.rows, summary: t.sum });
+    return;
+  }
+
   if (req.method === 'GET' && (path === '/api/pool' || path === '/pool')) {
     const act0 = readActivity();
     if (!act0) { send(res, 200, { ok: false, error: '活动未配置' }); return; }
@@ -490,6 +800,30 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (path === '/api/workflow/step' || path === '/workflow/step') {
+      const out = markWorkflowStep(body.period, body.step, body.detail, false);
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/workflow/gate' || path === '/workflow/gate') {
+      const out = markWorkflowStep(body.period, body.step || 'reviewed', body.note, true);
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/settle' || path === '/settle') {
+      const key = String(req.headers['x-admin-key'] || '');
+      if (!CFG.UNLOCK_PASSWORD || key !== CFG.UNLOCK_PASSWORD) {
+        send(res, 401, { ok: false, error: '管理密钥不正确' });
+        return;
+      }
+      const p = String((body && (body.period || body.config?.period)) || '');
+      const sum = settlePeriod(p);
+      send(res, sum.ok ? 200 : 400, sum);
+      return;
+    }
+
     if (path === '/api/activity' || path === '/activity') {
       const key = String(req.headers['x-admin-key'] || '');
       if (!CFG.UNLOCK_PASSWORD || key !== CFG.UNLOCK_PASSWORD) {
@@ -526,7 +860,33 @@ const server = http.createServer(async (req, res) => {
       const now = Date.now();
 
       if (!rig.requestId) return reject('缺少 requestId', 'bad_request');
+
+      /* 同一次点击的重发（超时重试）：按 requestId 幂等，不再抽、不再写 */
+      const prev = readRecords().find((r) => String(r.requestId || '') === rig.requestId);
+      if (prev) {
+        return send(res, 200, {
+          ok: true,
+          duplicate: true,
+          period: prev.period || act.period,
+          pool: prev.pool || poolTag,
+          prize: { id: prev.prizeId || '', name: prev.prize || '', grade: prev.grade || '', image: imgOfName(prev.prize), remaining: null },
+          drawn: 1,
+          maxDraws: Number(act.maxDraws || 1),
+        });
+      }
+
       if (!/^1[3-9]\d{9}$/.test(rig.phone)) return reject('手机号格式不对', 'bad_phone');
+
+      /* 每个手机号本期只能抽 maxDraws 次（服务端兜底，前端本机计数不可靠） */
+      {
+        const maxD = Number(act.maxDraws || 1);
+        const samePhone = readRecords().filter(
+          (r) => String(r.period || '') === String(act.period || '') && String(r.phone || '') === rig.phone,
+        ).length;
+        if (maxD > 0 && samePhone >= maxD) {
+          return reject(`该手机号本期已抽过 ${maxD} 次，不能再抽`, 'repeat');
+        }
+      }
 
       const recs = readRecords();
 
@@ -583,7 +943,7 @@ const server = http.createServer(async (req, res) => {
         poolName: poolNameText,
         prizeId: picked.id || '',
         prize: picked.name || '',
-        option: '',
+        option: picked.grade || '' ,
         name: rig.name,
         base: rig.base,
         phone: rig.phone,
@@ -602,7 +962,7 @@ const server = http.createServer(async (req, res) => {
       send(res, 200, {
         ok: true,
         feishuQueued: queued,
-        prize: { id: picked.id || '', name: picked.name || '', remaining, image: picked.img || picked.image || '' },
+        prize: { id: picked.id || '', name: picked.name || '', grade: picked.grade || '', remaining, image: picked.img || picked.image || imgOfName(picked.name) },
         period: act.period,
         pool: poolTag,
         drawn: used + 1,
@@ -686,6 +1046,12 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return send(res, 200, { ok: false, error: String(e.message || e) });
       }
+    }
+
+    if (path === '/api/feishu/flush' || path === '/feishu/flush') {
+      if (!feishuReady()) return send(res, 200, { ok: false, error: '飞书未配置' });
+      const r = await flushFeishu();
+      return send(res, 200, { ok: true, result: r, queue: queueSize() });
     }
 
     if (path === '/api/feishu/init' || path === '/feishu/init') {
