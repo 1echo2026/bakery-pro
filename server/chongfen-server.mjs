@@ -1207,7 +1207,7 @@ async function demoDraw(period, body) {
   const d = new Date(tms);
   const amount = pool === 'peak'
     ? Math.round(Number(act.peakAmount || 20000) * (1 + Math.random() * 0.9) / 100) * 100
-    : Math.round(Number(act.minAmount || 999) * (3 + Math.random() * 12) / 10) * 100;
+    : Math.round(Number(act.minAmount || 999) * (3 + Math.random() * 12) / 10);
   const phone = '1' + pick(['38', '39', '58', '86', '77', '99']) + String(Math.floor(Math.random() * 90000000) + 10000000);
   const record = {
     requestId: 'live-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
