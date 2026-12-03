@@ -582,6 +582,28 @@ export default function OverviewPage() {
       .finally(() => setDemoBusy(false));
   };
 
+  // 本期重新开始：记录/结算/进度归零，飞书本期行一并清掉
+  const restartThisPeriod = () => {
+    const p = String((wfData && wfData.period) || wheelPeriod || '');
+    if (!p) return;
+    if (!window.confirm(`确定把第 ${p} 期清空重来？\n本期记录、结算快照、8 节点进度都会归零，飞书表里本期行也会删除。奖池配置保留。`)) return;
+    setDemoBusy(true);
+    setDemoResult(null);
+    fetch('/api/period/restart', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period: p }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j) setDemoResult({ ok: true, restart: true, records: j.removedRecords, feishuFlush: j.feishu ? { pushed: j.feishu.removed } : null, summary: { pass: 0, review: 0, reject: 0 } });
+        setWfTick((n) => n + 1);
+        setSettleTick((n) => n + 1);
+      })
+      .catch(() => setDemoResult({ ok: false, error: '网络不通，去阿里云版操作' }))
+      .finally(() => setDemoBusy(false));
+  };
+
   const clearDemoData = () => {
     fetch('/api/demo/clear', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then((r) => (r.ok ? r.json() : null))
@@ -1268,8 +1290,8 @@ export default function OverviewPage() {
                 <button className="btn primary" onClick={openPeriodModal}>
                   ＋ 开始新一期
                 </button>
-                <button className="btn" onClick={() => setWfTick((n) => n + 1)}>
-                  刷新
+                <button className="btn demo-clear" onClick={restartThisPeriod} disabled={demoBusy}>
+                  ↻ 本期重新开始
                 </button>
               </header>
               <div className="pad">
@@ -1332,12 +1354,18 @@ export default function OverviewPage() {
                     {demoResult ? (
                       <div className={`demo-note${demoResult.ok ? ' ok' : ' bad'}`}>
                         {demoResult.ok ? (
-                          <>
-                            ✓ 演示跑完：写入 {demoResult.records} 条，飞书推送 {demoResult.feishuFlush ? demoResult.feishuFlush.pushed : 0} 条，结论 通过 {demoResult.summary.pass} / 待核 {demoResult.summary.review} / 驳回 {demoResult.summary.reject}
-                            <button className="btn demo-clear" onClick={clearDemoData}>
-                              清理演示数据
-                            </button>
-                          </>
+                          demoResult.restart ? (
+                            <>
+                              ↻ 第 {wfData?.period || wheelPeriod} 期已重置：清掉 {demoResult.records} 条记录，飞书删除 {demoResult.feishuFlush ? demoResult.feishuFlush.pushed : 0} 行，进度回到配池节点
+                            </>
+                          ) : (
+                            <>
+                              ✓ 演示跑完：写入 {demoResult.records} 条，飞书推送 {demoResult.feishuFlush ? demoResult.feishuFlush.pushed : 0} 条，结论 通过 {demoResult.summary.pass} / 待核 {demoResult.summary.review} / 驳回 {demoResult.summary.reject}
+                              <button className="btn demo-clear" onClick={clearDemoData}>
+                                清理演示数据
+                              </button>
+                            </>
+                          )
                         ) : (
                           <>✕ {demoResult.error || demoResult.removed !== undefined ? `已清理 ${demoResult.removed} 条演示记录` : '执行失败'}</>
                         )}

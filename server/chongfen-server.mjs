@@ -545,9 +545,11 @@ async function demoRun(period, opts) {
   const summary = settlePeriod(p);
   // 演示收尾：活动期未到也点亮「抽奖」，待核项视为已人工复核，让流水线跑到 8/8
   try {
+    markWorkflowStep(p, 'scripted', '演示：汇报版 + 社群版话术已生成');
     markWorkflowStep(p, 'running', '演示：活动视为进行中');
     const rv = Number(summary.review || 0);
     markWorkflowStep(p, 'reviewed', rv > 0 ? `演示：${rv} 条待核已人工复核` : '演示：复核完成');
+    markWorkflowStep(p, 'closed', '演示：三表已导出');
   } catch (e) {}
   return {
     ok: true,
@@ -990,6 +992,79 @@ async function createField(name, type) {
   return j.data && j.data.field;
 }
 
+async function feishuDeletePeriod(p) {
+  if (!feishuReady()) return { skipped: true, removed: 0 };
+  const token = await tenantToken();
+  const ids = new Set();
+  let pageToken = '';
+  let lastToken = '';
+  for (let i = 0; i < 30; i++) {
+    let url = `https://open.feishu.cn/open-apis/bitable/v1/apps/${CFG.FEISHU_APP_TOKEN}/tables/${CFG.FEISHU_TABLE_ID}/records?page_size=500`;
+    if (pageToken) url += '&page_token=' + encodeURIComponent(pageToken);
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20000) });
+    const j = await res.json();
+    if (j.code !== 0) throw new Error('读飞书记录失败：' + (j.msg || j.code));
+    const items = (j.data && j.data.items) || [];
+    for (const it of items) {
+      const f = it.fields || {};
+      if (String(f['期数'] || '') === String(p)) ids.add(it.record_id);
+    }
+    if (!j.data || !j.data.has_more) break;
+    const next = j.data.page_token || '';
+    if (!next || next === lastToken) break;
+    lastToken = next;
+    pageToken = next;
+  }
+  const idList = [...ids];
+  let removed = 0;
+  for (let i = 0; i < idList.length; i += 200) {
+    const batch = idList.slice(i, i + 200);
+    const res = await fetch(`https://open.feishu.cn/open-apis/bitable/v1/apps/${CFG.FEISHU_APP_TOKEN}/tables/${CFG.FEISHU_TABLE_ID}/records/batch_delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ records: batch }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const j = await res.json();
+    if (j.code !== 0) throw new Error('删飞书记录失败：' + (j.msg || j.code));
+    removed += batch.length;
+  }
+  return { removed };
+}
+
+function restartPeriod(period, opts) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  if (!p) return { ok: false, error: '缺少期数' };
+  if (act && String(act.period || '') !== p) return { ok: false, error: `当前期是第 ${act.period} 期，不是第 ${p} 期` };
+  let removed = 0, kept = 0;
+  try {
+    const lines = fs.readFileSync(REC_FILE, 'utf8').split('\n').filter(Boolean);
+    const out = [];
+    for (const l of lines) {
+      let r = null;
+      try { r = JSON.parse(l); } catch (e) { out.push(l); continue; }
+      if (r && String(r.period || '') === p) { removed++; continue; }
+      out.push(l); kept++;
+    }
+    fs.writeFileSync(REC_FILE, out.length ? out.join('\n') + '\n' : '');
+  } catch (e) {}
+  // 清掉本期队列残留
+  try {
+    const q = fs.readFileSync(FSQ_FILE, 'utf8').split('\n').filter(Boolean);
+    const keep = q.filter((l) => {
+      try { const it = JSON.parse(l); return String((it.rec && it.rec.period) || '') !== p; } catch (e) { return false; }
+    });
+    fs.writeFileSync(FSQ_FILE, keep.length ? keep.join('\n') + '\n' : '');
+  } catch (e) {}
+  try { fs.rmSync(path.join(DATA_DIR, 'settlements', p + '.json'), { force: true }); } catch (e) {}
+  try { fs.rmSync(path.join(DATA_DIR, 'demo-batch.json'), { force: true }); } catch (e) {}
+  // 进度归零：全部节点重新判定
+  try { fs.rmSync(path.join(DATA_DIR, 'workflows', p + '.json'), { force: true }); } catch (e) {}
+  lastFlush = { at: new Date().toISOString(), pushed: 0, failed: 0, error: '本期已重置' };
+  return { ok: true, period: p, removedRecords: removed, keptRecords: kept, feishu: opts && opts.clearFeishu === false ? { skipped: true } : null };
+}
+
 // ===== 路由 =====
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -1152,6 +1227,15 @@ const server = http.createServer(async (req, res) => {
 
     if (path === '/api/demo/clear' || path === '/demo/clear') {
       const out = clearDemo(body.batch || lastDemoBatch());
+      send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/period/restart' || path === '/period/restart') {
+      const out = restartPeriod(body.period, body);
+      if (out.ok) {
+        try { out.feishu = await feishuDeletePeriod(out.period); } catch (e) { out.feishuError = String(e.message || e); }
+      }
       send(res, out.ok ? 200 : 400, out);
       return;
     }
