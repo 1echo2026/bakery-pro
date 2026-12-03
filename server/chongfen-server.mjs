@@ -397,7 +397,7 @@ function workflowState(period) {
   const auto = {
     created: inPeriod,
     pooled: inPeriod && guard.ok,
-    published: inPeriod && !!act.start,
+    published: inPeriod && prizeCount > 0,
     running: inPeriod && startMs > 0 && now >= startMs && (!endMs || now <= endMs),
     settled: !!settle,
     reviewed: !!settle && Number(settle.review || 0) === 0,
@@ -854,6 +854,62 @@ const server = http.createServer(async (req, res) => {
       const p = String((body && (body.period || body.config?.period)) || '');
       const sum = settlePeriod(p);
       send(res, sum.ok ? 200 : 400, sum);
+      return;
+    }
+
+    if (path === '/api/period/start' || path === '/workflow/start') {
+      const p = String(body.period || '').trim();
+      if (!/^\d{1,4}$/.test(p) || Number(p) <= 0) {
+        send(res, 400, { ok: false, error: '期数必须是 1-4 位数字' });
+        return;
+      }
+      const sd = String(body.start || '').slice(0, 10);
+      const ed = String(body.end || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(sd) || !/^\d{4}-\d{2}-\d{2}$/.test(ed)) {
+        send(res, 400, { ok: false, error: '起止日期格式应为 YYYY-MM-DD' });
+        return;
+      }
+      if (sd > ed) {
+        send(res, 400, { ok: false, error: '结束日期不能早于开始日期' });
+        return;
+      }
+      const old = readActivity();
+      if (old && Number(old.period) >= Number(p)) {
+        send(res, 400, { ok: false, error: `第 ${p} 期不新于当前第 ${old.period} 期，请往后建` });
+        return;
+      }
+      if (old) {
+        try {
+          fs.writeFileSync(path.join(DATA_DIR, `activity.${old.period}.bak.json`), JSON.stringify(old, null, 2));
+        } catch (e) {}
+      }
+      const fresh = {
+        period: p,
+        start: `${sd}T00:00:00+08:00`,
+        end: `${ed}T23:59:00+08:00`,
+        minAmount: Number(body.minAmount) || (old && old.minAmount) || 999,
+        peakAmount: Number(body.peakAmount) || (old && old.peakAmount) || 20000,
+        maxDraws: Number(body.maxDraws) || (old && old.maxDraws) || 1,
+        poolName: (old && old.poolName) || '进阶奖池',
+        peakPoolName: (old && old.peakPoolName) || '巅峰奖池',
+        prizes: [],
+        peakPrizes: [],
+      };
+      let wrote = false;
+      try {
+        writeActivity(fresh);
+        wrote = true;
+      } catch (e) {
+        wrote = false;
+      }
+      if (!wrote) {
+        send(res, 500, { ok: false, error: '写入活动配置失败' });
+        return;
+      }
+      const wf = readWorkflowFile(p) || { period: p, steps: {} };
+      wf.updatedAt = new Date().toISOString();
+      writeWorkflowFile(p, wf);
+      send(res, 200, { ok: true, period: p, activity: fresh, state: workflowState(p) });
       return;
     }
 
