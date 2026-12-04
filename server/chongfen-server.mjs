@@ -1097,16 +1097,49 @@ function periodStats(period) {
     try { a = auditOne(r, aopts, seenPhone, seenPrize); } catch (e) {}
     return { ...r, verdict: a.verdict, note: a.text };
   });
-  const empty = { records: 0, people: 0, amount: 0, orders: 0, pass: 0, review: 0, reject: 0, prizes: 0, avg: 0, byBase: [], byPrize: [], peakUnlock: 0 };
+  const empty = { records: 0, people: 0, amount: 0, orders: 0, pass: 0, review: 0, reject: 0, prizes: 0, avg: 0, byBase: [], byBaseSimple: [], byPrize: [], items: [], peakUnlock: 0 };
   const build = (list) => {
     if (!list.length) return { ...empty };
     const people = new Set(list.map((r) => String(r.phone || '')));
     const amount = list.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     const by = {};
+    const byBaseObj = {};
     for (const r of list) {
       const b = String(r.base || '未填');
       by[b] = (by[b] || 0) + 1;
+      const o = byBaseObj[b] || (byBaseObj[b] = { name: b, count: 0, people: new Set(), amount: 0, pass: 0, review: 0, reject: 0, prizes: 0 });
+      o.count++;
+      o.people.add(String(r.phone || ''));
+      o.amount += Number(r.amount) || 0;
+      if (r.verdict === 'pass') { o.pass++; if (r.prize) o.prizes++; }
+      else if (r.verdict === 'review') o.review++;
+      else o.reject++;
     }
+    const byBaseFull = Object.values(byBaseObj)
+      .sort((a, b) => b.count - a.count)
+      .map((o) => ({
+        name: o.name,
+        count: o.count,
+        people: o.people.size,
+        amount: +o.amount.toFixed(2),
+        pass: o.pass,
+        review: o.review,
+        reject: o.reject,
+        prizes: o.prizes,
+      }));
+    const mask = (p) => String(p || '').replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2');
+    const items = list.map((r) => ({
+      name: r.name || '',
+      phone: mask(r.phone),
+      base: r.base || '',
+      amount: Number(r.amount) || 0,
+      orders: Number(r.orders) || 1,
+      prize: r.prize || '',
+      grade: r.grade || '',
+      verdict: r.verdict,
+      note: r.note || '',
+      at: r.drawTime || r.createdAt || '',
+    }));
     const byPrize = {};
     for (const r of list) {
       if (r.verdict !== 'pass') continue;
@@ -1124,8 +1157,10 @@ function periodStats(period) {
       reject: list.filter((r) => r.verdict === 'reject').length,
       prizes: list.filter((r) => r.verdict === 'pass' && r.prize).length,
       avg: people.size ? +(amount / people.size).toFixed(2) : 0,
-      byBase: top(by),
+      byBase: byBaseFull.length ? byBaseFull : top(by),
+      byBaseSimple: top(by),
       byPrize: top(byPrize),
+      items,
     };
   };
   const peak = rows.filter((r) => poolKeyOf(r.pool) === 'peak');

@@ -473,6 +473,7 @@ export default function OverviewPage() {
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoResult, setDemoResult] = useState<any>(null);
   const [stats, setStats] = useState<any>(null);
+  const [statDrill, setStatDrill] = useState<any>(null);
   const [nodeKey, setNodeKey] = useState<string>('');
   const [nodeData, setNodeData] = useState<any>(null);
   const [drawBusy, setDrawBusy] = useState(false);
@@ -1513,33 +1514,83 @@ export default function OverviewPage() {
                           <small>{c.hint}</small>
                         </div>
                         <div className="kpi-row">
-                          <div className="kpi"><b>{c.d.people}</b><span>参与人数</span></div>
-                          <div className="kpi"><b>{c.d.records}</b><span>参与人次</span></div>
-                          <div className="kpi"><b>¥{Number(c.d.amount).toLocaleString('zh-CN')}</b><span>累计金额</span></div>
-                          <div className="kpi"><b>{c.d.orders}</b><span>累计单量</span></div>
+                          {[
+                            { k: 'people', label: '参与人数', v: c.d.people },
+                            { k: 'records', label: '参与人次', v: c.d.records },
+                            { k: 'amount', label: `¥${Number(c.d.amount).toLocaleString('zh-CN')}`, label2: '累计金额' },
+                            { k: 'orders', label: '累计单量', v: c.d.orders },
+                          ].map((kk: any) => (
+                            <button
+                              key={kk.k}
+                              className={`kpi${statDrill && statDrill.pool === c.key && statDrill.kind === kk.k && !statDrill.base ? ' kpi-on' : ''}`}
+                              onClick={() => setStatDrill({ pool: c.key, kind: kk.k })}
+                              title="点击查看明细"
+                            >
+                              <b>{kk.k === 'amount' ? kk.label : kk.v}</b>
+                              <span>{kk.k === 'amount' ? kk.label2 : kk.label}</span>
+                            </button>
+                          ))}
                         </div>
                         <div className="stat-sub">
                           通过 {c.d.pass} · 待核 {c.d.review} · 驳回 {c.d.reject} · 已发奖 {c.d.prizes} · 人均 ¥{Number(c.d.avg).toLocaleString('zh-CN')}
                         </div>
                         {(c.d.byBase || []).length ? (
-                          <div className="stat-bars">
-                            {c.d.byBase.slice(0, 6).map((b: any) => (
-                              <div className="bar-line" key={b.name}>
-                                <span className="bar-name">{b.name}</span>
-                                <span className="bar-track">
-                                  <span
-                                    className="bar-fill"
-                                    style={{ width: `${Math.max(6, (b.count / Math.max(1, c.d.byBase[0].count)) * 100)}%` }}
-                                  ></span>
-                                </span>
-                                <span className="bar-num">{b.count}</span>
-                              </div>
-                            ))}
-                          </div>
+                          <BasePie
+                            data={c.d.byBase}
+                            total={c.d.records}
+                            accent={c.key === 'peak'}
+                            active={statDrill && statDrill.pool === c.key && statDrill.base ? statDrill.base : ''}
+                            onPick={(name: string) => setStatDrill({ pool: c.key, kind: 'pie', base: name })}
+                          />
                         ) : null}
                       </div>
                     ))}
                   </div>
+                  {statDrill && stats ? (
+                    (() => {
+                      const d = stats[statDrill.pool] || {};
+                      const label = statDrill.pool === 'peak' ? '巅峰奖池' : '进阶奖池';
+                      const rows = (d.items || []).filter((r: any) => !statDrill.base || r.base === statDrill.base);
+                      const money = rows.reduce((s: number, r: any) => s + (Number(r.amount) || 0), 0);
+                      const pk: Record<string, number> = {};
+                      for (const r of rows) if (r.verdict === 'pass' && r.prize) pk[r.prize] = (pk[r.prize] || 0) + 1;
+                      const title = statDrill.base
+                        ? `${label} · ${statDrill.base}`
+                        : `${label} · ${statDrill.kind === 'amount' ? '金额明细' : statDrill.kind === 'orders' ? '订单明细' : '参与明细'}`;
+                      return (
+                        <div className="stat-drill">
+                          <div className="drill-head">
+                            <b>{title}</b>
+                            <small>{rows.length} 人次 · ¥{money.toLocaleString('zh-CN')}</small>
+                            <span className="sp"></span>
+                            <button className="drill-x" onClick={() => setStatDrill(null)}>✕ 收起</button>
+                          </div>
+                          {Object.keys(pk).length ? (
+                            <div className="drill-prizes">
+                              {Object.entries(pk).map(([n, c]) => (
+                                <span className="drill-chip" key={n}>{n} × {c}</span>
+                              ))}
+                            </div>
+                          ) : null}
+                          <div className="drill-list">
+                            {rows.map((r: any, i: number) => (
+                              <div className="drill-row" key={`${r.phone}-${i}`}>
+                                <span className="dr-name">{r.name}</span>
+                                <span className="dr-phone">{r.phone}</span>
+                                <span className="dr-base">{r.base}</span>
+                                <span className="dr-amt">¥{Number(r.amount).toLocaleString('zh-CN')}</span>
+                                <span className="dr-prize">{r.prize || '—'}</span>
+                                <span className={`dr-v dr-${r.verdict}`}>
+                                  {r.verdict === 'pass' ? '通过' : r.verdict === 'review' ? '待核' : '驳回'}
+                                </span>
+                              </div>
+                            ))}
+                            {!rows.length ? <div className="drill-empty">该筛选下暂无记录</div> : null}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : null}
                   <div className="stat-foot">
                     合计 {stats.total.people} 人 / {stats.total.records} 人次 · 累计 ¥{Number(stats.total.amount).toLocaleString('zh-CN')} · 巅峰解锁率 {stats.total.peakUnlockRate}%
                   </div>
@@ -2690,6 +2741,69 @@ export default function OverviewPage() {
             保存卡片
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* —— 基地分布环形饼图（点击扇区/图例查看该基地明细） —— */
+function BasePie({ data, total, accent, active, onPick }: any) {
+  const list = (data || []).slice(0, 8);
+  const sum = list.reduce((s: number, x: any) => s + (Number(x.count) || 0), 0) || 1;
+  const palettes = accent
+    ? ['#b0663c', '#c7895c', '#d8a67d', '#e7c19e', '#c9a184', '#a97f5f', '#e0b58a', '#8f5f3f']
+    : ['#7c9a6e', '#96b189', '#b0c6a1', '#c9d8bb', '#8fae80', '#a5bd96', '#6b8a5f', '#d6e3ca'];
+  const R = 74;
+  const r0 = 26;
+  const C = 100;
+  const seg = (a0: number, a1: number) => {
+    const pt = (a: number, r: number) => [C + r * Math.cos(a), C + r * Math.sin(a)];
+    const [x0, y0] = pt(a0, R);
+    const [x1, y1] = pt(a1, R);
+    const [x2, y2] = pt(a1, r0);
+    const [x3, y3] = pt(a0, r0);
+    return `M${x0.toFixed(2)},${y0.toFixed(2)} A${R},${R} 0 0 1 ${x1.toFixed(2)},${y1.toFixed(2)} L${x2.toFixed(2)},${y2.toFixed(2)} A${r0},${r0} 0 0 0 ${x3.toFixed(2)},${y3.toFixed(2)} Z`;
+  };
+  let angle = -Math.PI / 2;
+  const arcs = list.map((x: any, i: number) => {
+    const sweep = Math.PI * 2 * ((Number(x.count) || 0) / sum);
+    const a0 = angle + 0.008;
+    const a1 = angle + sweep - 0.008;
+    angle += sweep;
+    return { name: x.name, count: x.count, d: a1 > a0 ? seg(a0, a1) : '', color: palettes[i % palettes.length] };
+  });
+  return (
+    <div className="stat-pie">
+      <div className="pie-wrap">
+        <svg viewBox="0 0 200 200" className="pie-svg">
+          {arcs.map((a: any) => (
+            <path
+              key={a.name}
+              d={a.d}
+              fill={a.color}
+              className={`pie-seg${active === a.name ? ' seg-on' : ''}`}
+              onClick={() => onPick(a.name)}
+            />
+          ))}
+        </svg>
+        <div className="pie-center">
+          <b>{total}</b>
+          <span>人次</span>
+        </div>
+      </div>
+      <div className="pie-legend">
+        {arcs.map((a: any) => (
+          <button
+            key={a.name}
+            className={`legend-item${active === a.name ? ' legend-on' : ''}`}
+            onClick={() => onPick(a.name)}
+          >
+            <i style={{ background: a.color }}></i>
+            <span className="lg-name">{a.name}</span>
+            <b>{a.count}</b>
+            <small>{Math.round((a.count / sum) * 100)}%</small>
+          </button>
+        ))}
       </div>
     </div>
   );

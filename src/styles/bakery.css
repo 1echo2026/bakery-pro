@@ -3056,3 +3056,48 @@
 .bakery-app .rv-reject { font-size: 11px; padding: 3px 10px; border-radius: 999px; border: 1px solid #ecd0cc; background: #fdf6f5; color: #96403a; cursor: pointer; }
 .bakery-app .rv-reject:hover { background: #fbeeec; }
 .bakery-app .review-empty { font-size: 11.5px; color: #8a9b86; margin: 2px 0 8px; }
+
+/* 基地分布饼图 + 点击钻取 */
+.bakery-app .kpi { cursor: pointer; text-align: left; font-family: inherit; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.bakery-app .kpi:hover { border-color: #e2cbb7; box-shadow: 0 2px 8px rgba(120, 80, 40, .07); }
+.bakery-app .kpi.kpi-on { border-color: #c98a5b; background: #fdf3ec; box-shadow: inset 0 0 0 1px rgba(201, 138, 91, .25); }
+.bakery-app .stat-pie { display: flex; align-items: center; gap: 12px; margin-top: 10px; padding-top: 9px; border-top: 1px dashed #f2e8de; }
+.bakery-app .pie-wrap { position: relative; width: 132px; height: 132px; flex: none; }
+.bakery-app .pie-svg { width: 132px; height: 132px; }
+.bakery-app .pie-seg { cursor: pointer; transition: opacity .15s; }
+.bakery-app .pie-seg:hover { opacity: .82; }
+.bakery-app .pie-seg.seg-on { stroke: #fff; stroke-width: 3; }
+.bakery-app .pie-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; gap: 1px; }
+.bakery-app .pie-center b { font-size: 17px; color: #4a3728; font-variant-numeric: tabular-nums; }
+.bakery-app .pie-center span { font-size: 10px; color: #a08a76; }
+.bakery-app .pie-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bakery-app .legend-item { display: flex; align-items: center; gap: 6px; border: none; background: none; padding: 3px 5px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 11px; color: #7a5f4a; text-align: left; }
+.bakery-app .legend-item:hover { background: #faf2ea; }
+.bakery-app .legend-item.legend-on { background: #f6e9dd; color: #5a3f2a; }
+.bakery-app .legend-item i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.bakery-app .legend-item .lg-name { width: 34px; flex: none; }
+.bakery-app .legend-item b { font-variant-numeric: tabular-nums; color: #4a3728; }
+.bakery-app .legend-item small { margin-left: auto; color: #ac9682; font-size: 10px; }
+.bakery-app .stat-drill { margin-top: 12px; border: 1px solid #e9d3c4; background: #fffdfa; border-radius: 11px; padding: 10px 12px; animation: drillIn .18s ease-out; }
+@keyframes drillIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.bakery-app .drill-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+.bakery-app .drill-head b { font-size: 12.5px; color: #6b4a2f; }
+.bakery-app .drill-head small { font-size: 11px; color: #a08a76; font-variant-numeric: tabular-nums; }
+.bakery-app .sp { flex: 1; }
+.bakery-app .drill-x { border: none; background: none; font-size: 11px; color: #a08a76; cursor: pointer; font-family: inherit; }
+.bakery-app .drill-x:hover { color: #8b5a34; }
+.bakery-app .drill-prizes { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.bakery-app .drill-chip { font-size: 10.5px; color: #7a5f4a; background: #f7efe6; border-radius: 10px; padding: 2px 8px; }
+.bakery-app .drill-list { max-height: 218px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.bakery-app .drill-row { display: grid; grid-template-columns: 52px 84px 34px 72px 1fr 36px; gap: 6px; align-items: center; font-size: 11px; padding: 4px 4px; border-radius: 5px; }
+.bakery-app .drill-row:nth-child(odd) { background: #fcf7f2; }
+.bakery-app .dr-name { color: #4a3728; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bakery-app .dr-phone { color: #9b8574; font-variant-numeric: tabular-nums; }
+.bakery-app .dr-base { color: #8a6f5c; }
+.bakery-app .dr-amt { color: #6b4a2f; font-variant-numeric: tabular-nums; text-align: right; }
+.bakery-app .dr-prize { color: #8a6f5c; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bakery-app .dr-v { text-align: center; border-radius: 8px; padding: 1px 0; font-size: 10px; }
+.bakery-app .dr-pass { background: #eef6ea; color: #2f6b3a; }
+.bakery-app .dr-review { background: #fdf6e3; color: #8a6415; }
+.bakery-app .dr-reject { background: #fdeeea; color: #96403a; }
+.bakery-app .drill-empty { font-size: 11px; color: #a08a76; padding: 8px 2px; }
