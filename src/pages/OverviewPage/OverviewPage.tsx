@@ -474,6 +474,14 @@ export default function OverviewPage() {
   const [demoResult, setDemoResult] = useState<any>(null);
   const [stats, setStats] = useState<any>(null);
   const [statDrill, setStatDrill] = useState<any>(null);
+  useEffect(() => {
+    if (!statDrill) return;
+    const t = setTimeout(() => {
+      const el = document.querySelector('.stat-drill');
+      if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [statDrill]);
   const [nodeKey, setNodeKey] = useState<string>('');
   const [nodeData, setNodeData] = useState<any>(null);
   const [drawBusy, setDrawBusy] = useState(false);
@@ -1561,7 +1569,9 @@ export default function OverviewPage() {
                         <div className="stat-drill">
                           <div className="drill-head">
                             <b>{title}</b>
-                            <small>{rows.length} 人次 · ¥{money.toLocaleString('zh-CN')}</small>
+                            <small>
+                              {rows.length} 人次 · 占{(d.records || 0) > 0 ? Math.round((rows.length / d.records) * 100) : 0}% · ¥{money.toLocaleString('zh-CN')}
+                            </small>
                             <span className="sp"></span>
                             <button className="drill-x" onClick={() => setStatDrill(null)}>✕ 收起</button>
                           </div>
