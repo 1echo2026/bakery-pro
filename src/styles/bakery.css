@@ -3070,7 +3070,7 @@
 .bakery-app .pie-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; gap: 1px; }
 .bakery-app .pie-center b { font-size: 17px; color: #4a3728; font-variant-numeric: tabular-nums; }
 .bakery-app .pie-center span { font-size: 10px; color: #a08a76; }
-.bakery-app .pie-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bakery-app .pie-legend { flex: 1; min-width: 0; max-width: 236px; display: flex; flex-direction: column; gap: 2px; }
 .bakery-app .legend-item { display: flex; align-items: center; gap: 6px; border: none; background: none; padding: 3px 5px; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 11px; color: #7a5f4a; text-align: left; }
 .bakery-app .legend-item:hover { background: #faf2ea; }
 .bakery-app .legend-item.legend-on { background: #f6e9dd; color: #5a3f2a; }
@@ -3089,7 +3089,7 @@
 .bakery-app .drill-prizes { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
 .bakery-app .drill-chip { font-size: 10.5px; color: #7a5f4a; background: #f7efe6; border-radius: 10px; padding: 2px 8px; }
 .bakery-app .drill-list { max-height: 218px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
-.bakery-app .drill-row { display: grid; grid-template-columns: 52px 84px 34px 72px 1fr 36px; gap: 6px; align-items: center; font-size: 11px; padding: 4px 4px; border-radius: 5px; }
+.bakery-app .drill-row { display: grid; grid-template-columns: 76px 86px 32px 76px 1fr 40px; gap: 6px; align-items: center; font-size: 11px; padding: 4px 4px; border-radius: 5px; }
 .bakery-app .drill-row:nth-child(odd) { background: #fcf7f2; }
 .bakery-app .dr-name { color: #4a3728; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bakery-app .dr-phone { color: #9b8574; font-variant-numeric: tabular-nums; }
