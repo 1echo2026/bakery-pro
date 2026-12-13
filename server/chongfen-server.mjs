@@ -512,7 +512,9 @@ function makeDemoRecords(act, n, batch) {
   return rows;
 }
 
-async function demoRun(period, opts) {
+async function demoRun(period, opts, jp) {
+  const mark = (text, pct) => { try { jp && jp(text, pct); } catch (e) {} };
+  mark('校验本期配置与奖池', 6);
   const act = readActivity();
   if (!act) return { ok: false, error: '还没有活动配置，请先建期' };
   const p = String(period || act.period || '');
@@ -521,14 +523,17 @@ async function demoRun(period, opts) {
   if (!prizeTotal) return { ok: false, error: '本期还没配池，先配池再跑演示' };
   const n = Math.min(200, Math.max(20, Number(opts && opts.n) || 60));
   const batch = 'demo-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + Date.now().toString(36);
+  mark(`第 ${p} 期配置就绪：${prizeTotal} 件奖品、门槛 ${act.minAmount}/${act.peakAmount}`, 12);
 
   // 清掉上一批演示记录，避免叠加
   const prev = lastDemoBatch();
   if (prev) clearDemo(prev);
 
+  mark(`生成 ${n} 条模拟抽奖记录（巅峰前 15%）`, 24);
   const rows = makeDemoRecords(act, n, batch);
   for (const r of rows) appendRecord(r);
   fs.writeFileSync(path.join(DATA_DIR, 'demo-batch.json'), JSON.stringify({ batch, period: p, n, at: new Date().toISOString() }));
+  mark(`已落库 ${rows.length} 条记录`, 32);
 
   // 先按真实审核规则回填判定，再推飞书，保证表里的「审核状态」与看板一致
   const abase = auditOpts();
@@ -540,16 +545,29 @@ async function demoRun(period, opts) {
   const seenPhone = new Map();
   const seenPrize = new Map();
   let queued = 0;
+  let counted = 0;
   for (const r of rows) {
     let a = { verdict: 'pass', text: '' };
     try { a = auditOne(r, aopts, seenPhone, seenPrize); } catch (e) {}
     r.verdict = a.verdict;
     r.auditNote = a.text || '';
     if (enqueueFeishu(r, { auditStatus: a.verdict, auditNote: a.text || '演示数据' })) queued++;
+    counted++;
+    if (counted % 15 === 0) mark(`按真实规则审核 ${counted}/${rows.length} 条`, 32 + Math.round((counted / rows.length) * 12));
   }
+  mark(`审核完成：通过 ${rows.filter((x) => x.verdict === 'pass').length} / 待核 ${rows.filter((x) => x.verdict === 'review').length} / 驳回 ${rows.filter((x) => x.verdict === 'reject').length}`, 46);
 
-  const flush = await flushFeishu();
+  mark(`写入飞书台账 ${queued} 条（每批 20 条）`, 50);
+  const flush = await flushFeishu((pushed, total) => {
+    const pct = 50 + Math.round((Math.min(pushed, total) / Math.max(1, total)) * 26);
+    mark(`飞书台账已推送 ${pushed}/${total} 条`, pct);
+  });
+  mark(`飞书推送完成：成功 ${(flush && flush.pushed) || 0} 条`, 78);
+
+  mark('自动审核结算，生成当期快照', 84);
   const summary = settlePeriod(p);
+  const t = tableRows(p);
+  mark(`三表生成：采购表 ${t.purchase.rows.length} 行 / 领取表 ${t.claim.rows.length} 行 / 成本表 ${t.cost.rows.length} 行`, 93);
   // 演示收尾：活动期未到也点亮「抽奖」，待核项视为已人工复核，让流水线跑到 8/8
   try {
     markWorkflowStep(p, 'scripted', '演示：汇报版 + 社群版话术已生成');
@@ -558,6 +576,7 @@ async function demoRun(period, opts) {
     markWorkflowStep(p, 'reviewed', rv > 0 ? `演示：${rv} 条待核已人工复核` : '演示：复核完成');
     markWorkflowStep(p, 'closed', '演示：三表已导出');
   } catch (e) {}
+  mark('流水线 8/8 收尾，产物可导出', 100);
   return {
     ok: true,
     batch,
@@ -566,7 +585,40 @@ async function demoRun(period, opts) {
     feishuQueued: queued,
     feishuFlush: flush,
     summary: { total: summary.total, pass: summary.pass, review: summary.review, reject: summary.reject },
+    amount: summary.totalAmount != null ? summary.totalAmount : (summary.amount || 0),
+    tables: {
+      purchase: { name: '采购表', rows: t.purchase.rows.length },
+      claim: { name: '领取表', rows: t.claim.rows.length },
+      cost: { name: '成本表', rows: t.cost.rows.length },
+    },
+    artifacts: [
+      { key: 'purchase', name: '采购表', rows: t.purchase.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=purchase&format=csv` },
+      { key: 'claim', name: '领取表', rows: t.claim.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=claim&format=csv` },
+      { key: 'cost', name: '成本表', rows: t.cost.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=cost&format=csv` },
+      { key: 'detail', name: '本期全量数据', rows: rows.length, url: `/api/period/detail?period=${encodeURIComponent(p)}` },
+    ],
   };
+}
+
+/* —— 一键跑完的异步任务：前端轮询拿过程日志与最终产物 —— */
+const DEMO_JOBS = new Map();
+function newDemoJob(period) {
+  const id = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  const job = { id, period: String(period || ''), at: Date.now(), pct: 0, stage: '准备中', logs: [], done: false, ok: false, result: null, error: '' };
+  DEMO_JOBS.set(id, job);
+  if (DEMO_JOBS.size > 30) {
+    const keep = [...DEMO_JOBS.values()].sort((a, b) => b.at - a.at).slice(0, 20);
+    DEMO_JOBS.clear();
+    for (const j of keep) DEMO_JOBS.set(j.id, j);
+  }
+  return job;
+}
+function jobMark(job, text, pct) {
+  if (!job) return;
+  job.pct = Math.max(job.pct || 0, Number(pct) || 0);
+  job.stage = text;
+  job.logs.push({ t: Date.now() - job.at, text, pct: job.pct });
+  if (job.logs.length > 200) job.logs.shift();
 }
 
 function lastDemoBatch() {
@@ -735,8 +787,9 @@ function tableRows(period) {
     const price = x.price == null ? '' : Number(x.price);
     return [p, x.pool, x.grade || '', x.name || '', price, qty, price === '' || qty === '' ? '' : +(price * qty).toFixed(2)];
   });
+  const poolText = (v) => (v === 'peak' ? '巅峰' : v === 'normal' ? '进阶' : v || '');
   const claim = (sum.winners || []).map((w) => [
-    p, w.name, w.base, w.phone, w.gonghao, w.pool, w.grade, w.prize, w.amount, w.timeText, '通过', w.note,
+    p, w.name, w.base, w.phone, w.gonghao, poolText(w.pool), w.grade, w.prize, w.amount, w.timeText, '通过', w.note,
   ]);
   const cost = poolList.map((x) => {
     const qty = x.stock == null ? '' : Number(x.stock);
@@ -900,7 +953,7 @@ function enqueueFeishu(rec, extra) {
   return true;
 }
 
-async function flushFeishu() {
+async function flushFeishu(onProgress) {
   if (flushBusy) return lastFlush;
   if (!feishuReady()) { lastFlush = { at: new Date().toISOString(), pushed: 0, failed: 0, error: '飞书未配置' }; return lastFlush; }
   flushBusy = true;
@@ -933,6 +986,7 @@ async function flushFeishu() {
         }
         writeSent(sent);
         lastFlush = { at: new Date().toISOString(), pushed, failed, error: '' };
+        try { onProgress && onProgress(pushed, pending.length); } catch (e3) {}
       } catch (e) {
         // 批量失败则退回单条，定位出问题那条
         for (const it of chunk) {
@@ -1586,6 +1640,28 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'GET' && (path === '/api/demo/job' || path === '/demo/job')) {
+    const id = String(url.searchParams.get('id') || '');
+    const job = DEMO_JOBS.get(id);
+    if (!job) {
+      send(res, 404, { ok: false, error: '任务不存在或已过期' });
+      return;
+    }
+    send(res, 200, {
+      ok: true,
+      id: job.id,
+      period: job.period,
+      pct: job.pct,
+      stage: job.stage,
+      logs: job.logs,
+      done: job.done,
+      result: job.result,
+      error: job.error,
+      elapsed: Date.now() - job.at,
+    });
+    return;
+  }
+
   if (req.method === 'GET' && (path === '/api/tables' || path === '/tables')) {
     const period = url.searchParams.get('period') || '';
     const type = String(url.searchParams.get('type') || 'purchase');
@@ -1676,6 +1752,29 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (path === '/api/demo/run' || path === '/demo/run') {
+      if (body && body.async) {
+        const job = newDemoJob(body.period);
+        jobMark(job, '任务已创建，准备开跑', 2);
+        demoRun(body.period, body, (text, pct) => jobMark(job, text, pct))
+          .then((out) => {
+            job.done = true;
+            job.ok = !!out.ok;
+            job.pct = out.ok ? 100 : job.pct;
+            job.result = out;
+            job.stage = out.ok ? '跑完，产物已生成' : (out.error || '执行失败');
+            if (!out.ok) job.error = out.error || '执行失败';
+            if (out.ok) jobMark(job, `完成：写入 ${out.records} 条，飞书 ${(out.feishuFlush && out.feishuFlush.pushed) || 0} 条`, 100);
+          })
+          .catch((e) => {
+            job.done = true;
+            job.ok = false;
+            job.error = String((e && e.message) || e);
+            job.stage = '执行失败';
+            jobMark(job, '✕ 失败：' + job.error, job.pct);
+          });
+        send(res, 200, { ok: true, jobId: job.id, period: String(body.period || '') });
+        return;
+      }
       const out = await demoRun(body.period, body);
       send(res, out.ok ? 200 : 400, out);
       return;

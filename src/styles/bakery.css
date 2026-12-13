@@ -3101,3 +3101,36 @@
 .bakery-app .dr-review { background: #fdf6e3; color: #8a6415; }
 .bakery-app .dr-reject { background: #fdeeea; color: #96403a; }
 .bakery-app .drill-empty { font-size: 11px; color: #a08a76; padding: 8px 2px; }
+
+/* 一键跑完 · 过程弹窗 */
+.bakery-app .demo-mask { position: fixed; inset: 0; z-index: 80; background: rgba(40, 28, 18, .34); display: flex; align-items: center; justify-content: center; }
+.bakery-app .demo-modal { width: 560px; max-width: 94vw; max-height: 88vh; display: flex; flex-direction: column; background: #fffdfa; border-radius: 16px; box-shadow: 0 22px 60px rgba(60, 40, 20, .24); animation: demoIn .2s ease-out; overflow: hidden; }
+@keyframes demoIn { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
+.bakery-app .demo-modal header { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid #f2e8de; }
+.bakery-app .demo-modal header h3 { font-size: 14.5px; color: #5a3f2a; }
+.bakery-app .demo-elapsed { font-size: 11px; color: #a08a76; font-variant-numeric: tabular-nums; }
+.bakery-app .demo-progress { padding: 12px 16px 8px; }
+.bakery-app .demo-bar { height: 7px; border-radius: 4px; background: #f4ece4; overflow: hidden; }
+.bakery-app .demo-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, #d9a77c, #c07a45); transition: width .45s ease; }
+.bakery-app .demo-bar i.bar-done { background: linear-gradient(90deg, #98c091, #1c7231); }
+.bakery-app .demo-stage { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; font-size: 11.5px; color: #8a6f5c; }
+.bakery-app .demo-stage b { color: #6b4a2f; font-variant-numeric: tabular-nums; }
+.bakery-app .demo-log { margin: 0 16px; padding: 9px 11px; height: 168px; overflow: auto; background: #2f2620; border-radius: 10px; display: flex; flex-direction: column; gap: 3px; }
+.bakery-app .demo-log-row { display: flex; gap: 8px; font-size: 11px; line-height: 1.55; }
+.bakery-app .demo-log-row .dl-t { flex: none; width: 44px; color: #8e7a67; font-variant-numeric: tabular-nums; }
+.bakery-app .demo-log-row .dl-x { color: #eadfd3; }
+.bakery-app .demo-log-row.live .dl-x { color: #c9a184; }
+.bakery-app .demo-final { padding: 12px 16px 16px; }
+.bakery-app .demo-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+.bakery-app .dk { background: #fdf7f2; border: 1px solid #f0e5db; border-radius: 9px; padding: 7px 8px; display: flex; flex-direction: column; gap: 1px; }
+.bakery-app .dk b { font-size: 15px; color: #4a3728; font-variant-numeric: tabular-nums; }
+.bakery-app .dk span { font-size: 10.5px; color: #9b8574; }
+.bakery-app .da-title { font-size: 11.5px; color: #8a6f5c; margin-bottom: 6px; }
+.bakery-app .demo-artifacts { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.bakery-app .da-item { display: flex; align-items: center; gap: 7px; text-decoration: none; border: 1px solid #e9d3c4; background: #fff; border-radius: 9px; padding: 8px 10px; transition: border-color .15s, background .15s, transform .15s; }
+.bakery-app .da-item:hover { border-color: #c98a5b; background: #fdf5ee; transform: translateY(-1px); }
+.bakery-app .da-item b { font-size: 12px; color: #5a3f2a; }
+.bakery-app .da-item small { font-size: 10.5px; color: #a08a76; font-variant-numeric: tabular-nums; }
+.bakery-app .da-item span { margin-left: auto; font-size: 11px; color: #b0663c; }
+.bakery-app .demo-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 13px; }
+.bakery-app .demo-err { font-size: 12.5px; color: #96403a; background: #fdf4f2; border: 1px solid #f0d3d0; border-radius: 9px; padding: 10px 12px; }

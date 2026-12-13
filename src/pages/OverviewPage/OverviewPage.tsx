@@ -31,7 +31,7 @@ function UniversalLink({ to, className, children, ...rest }: any) {
 }
 import { Image } from '@/components/ui/image';
 import { toast } from 'sonner';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const BRAND_IMG = 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%20128%22%20width%3D%22128%22%20height%3D%22128%22%3E%20%3Cg%3E%20%3Cellipse%20cx%3D%2264%22%20cy%3D%22112%22%20rx%3D%2234%22%20ry%3D%225%22%20fill%3D%22%23e8d3b4%22%20opacity%3D%22.55%22%2F%3E%20%3C%21--%20%E5%8E%A8%E5%B8%88%E5%B8%BD%20--%3E%20%3Cellipse%20cx%3D%2264%22%20cy%3D%2230%22%20rx%3D%2222%22%20ry%3D%2217%22%20fill%3D%22%23fffaf2%22%2F%3E%20%3Cellipse%20cx%3D%2247%22%20cy%3D%2236%22%20rx%3D%2213%22%20ry%3D%2211%22%20fill%3D%22%23fffaf2%22%2F%3E%20%3Cellipse%20cx%3D%2281%22%20cy%3D%2236%22%20rx%3D%2213%22%20ry%3D%2211%22%20fill%3D%22%23fffaf2%22%2F%3E%20%3Crect%20x%3D%2244%22%20y%3D%2242%22%20width%3D%2240%22%20height%3D%2212%22%20rx%3D%224%22%20fill%3D%22%23f7e7d0%22%2F%3E%20%3C%21--%20%E9%9D%A2%E5%8C%85%E4%BD%93%20--%3E%20%3Cpath%20d%3D%22M34%2056%20Q34%2044%2050%2044%20H78%20Q94%2044%2094%2056%20V96%20Q94%20108%2082%20108%20H46%20Q34%20108%2034%2096%20Z%22%20fill%3D%22%23f0b96a%22%2F%3E%20%3Cpath%20d%3D%22M40%2058%20Q40%2050%2051%2050%20H77%20Q88%2050%2088%2058%20V94%20Q88%20102%2079%20102%20H49%20Q40%20102%2040%2094%20Z%22%20fill%3D%22%23fbe3bd%22%2F%3E%20%3C%21--%20%E7%9C%BC%E7%9D%9B%20--%3E%20%3Ccircle%20cx%3D%2254%22%20cy%3D%2270%22%20r%3D%223.2%22%20fill%3D%22%235b3d22%22%2F%3E%20%3Ccircle%20cx%3D%2274%22%20cy%3D%2270%22%20r%3D%223.2%22%20fill%3D%22%235b3d22%22%2F%3E%20%3Ccircle%20cx%3D%2255.2%22%20cy%3D%2268.9%22%20r%3D%221.1%22%20fill%3D%22%23fff%22%2F%3E%20%3Ccircle%20cx%3D%2275.2%22%20cy%3D%2268.9%22%20r%3D%221.1%22%20fill%3D%22%23fff%22%2F%3E%20%3C%21--%20%E8%85%AE%E7%BA%A2%20--%3E%20%3Cellipse%20cx%3D%2246%22%20cy%3D%2280%22%20rx%3D%225%22%20ry%3D%223.4%22%20fill%3D%22%23f7a8a0%22%20opacity%3D%22.75%22%2F%3E%20%3Cellipse%20cx%3D%2282%22%20cy%3D%2280%22%20rx%3D%225%22%20ry%3D%223.4%22%20fill%3D%22%23f7a8a0%22%20opacity%3D%22.75%22%2F%3E%20%3C%21--%20%E5%BE%AE%E7%AC%91%20--%3E%20%3Cpath%20d%3D%22M57%2079%20Q64%2086%2071%2079%22%20stroke%3D%22%235b3d22%22%20stroke-width%3D%222%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%20%3C%2Fg%3E%20%3C%2Fsvg%3E';
 const DONUT_IMG = 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20128%20128%22%20width%3D%22128%22%20height%3D%22128%22%3E%20%3Cellipse%20cx%3D%2264%22%20cy%3D%22112%22%20rx%3D%2230%22%20ry%3D%224.5%22%20fill%3D%22%23e8d3b4%22%20opacity%3D%22.5%22%2F%3E%20%3Ccircle%20cx%3D%2264%22%20cy%3D%2264%22%20r%3D%2244%22%20fill%3D%22%23e6a34a%22%2F%3E%20%3Ccircle%20cx%3D%2264%22%20cy%3D%2264%22%20r%3D%2238%22%20fill%3D%22%23f8d9a8%22%2F%3E%20%3Cpath%20d%3D%22M64%2026%20a38%2038%200%201%201%20-.1%200%20Z%22%20fill%3D%22%23f792a9%22%2F%3E%20%3Cpath%20d%3D%22M64%2030%20a34%2034%200%201%201%20-.1%200%20Z%22%20fill%3D%22%23fba8bc%22%2F%3E%20%3C%21--%20%E7%B3%96%E9%92%88%20--%3E%20%3Cg%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%20stroke-width%3D%224%22%3E%20%3Cpath%20d%3D%22M46%2044%20l6%205%22%20stroke%3D%22%23fff6e2%22%2F%3E%3Cpath%20d%3D%22M78%2038%20l-4%207%22%20stroke%3D%22%23ffe36e%22%2F%3E%20%3Cpath%20d%3D%22M96%2056%20l-8%202%22%20stroke%3D%22%239fe0d8%22%2F%3E%3Cpath%20d%3D%22M40%2070%20l-7%20-2%22%20stroke%3D%22%23ffe36e%22%2F%3E%20%3Cpath%20d%3D%22M52%2092%20l2%20-8%22%20stroke%3D%22%23fff6e2%22%2F%3E%3Cpath%20d%3D%22M82%2092%20l-4%20-7%22%20stroke%3D%22%239fe0d8%22%2F%3E%20%3Cpath%20d%3D%22M100%2076%20l-8%20-3%22%20stroke%3D%22%23fff6e2%22%2F%3E%20%3C%2Fg%3E%20%3C%21--%20%E4%B8%AD%E9%97%B4%E6%B4%9E%20--%3E%20%3Ccircle%20cx%3D%2264%22%20cy%3D%2264%22%20r%3D%2217%22%20fill%3D%22%23fff8ec%22%2F%3E%20%3Ccircle%20cx%3D%2264%22%20cy%3D%2264%22%20r%3D%2217%22%20fill%3D%22%23f3ddba%22%20opacity%3D%22.55%22%2F%3E%20%3C%21--%20%E7%9C%BC%E7%9D%9B%EF%BC%88%E5%9C%A8%E6%B4%9E%E7%9A%84%E4%B8%8A%E6%96%B9%E7%B3%96%E9%9C%9C%E4%B8%8A%EF%BC%89%20--%3E%20%3Ccircle%20cx%3D%2255%22%20cy%3D%2252%22%20r%3D%222.6%22%20fill%3D%22%237a4b2a%22%2F%3E%20%3Ccircle%20cx%3D%2273%22%20cy%3D%2252%22%20r%3D%222.6%22%20fill%3D%22%237a4b2a%22%2F%3E%20%3Cpath%20d%3D%22M59%2059%20Q64%2063%2069%2059%22%20stroke%3D%22%237a4b2a%22%20stroke-width%3D%221.8%22%20fill%3D%22none%22%20stroke-linecap%3D%22round%22%2F%3E%20%3Cellipse%20cx%3D%2248%22%20cy%3D%2258%22%20rx%3D%224%22%20ry%3D%222.6%22%20fill%3D%22%23ff9fae%22%20opacity%3D%22.7%22%2F%3E%20%3Cellipse%20cx%3D%2280%22%20cy%3D%2258%22%20rx%3D%224%22%20ry%3D%222.6%22%20fill%3D%22%23ff9fae%22%20opacity%3D%22.7%22%2F%3E%20%3C%2Fsvg%3E';
@@ -472,6 +472,12 @@ export default function OverviewPage() {
   const [suggestOffset, setSuggestOffset] = useState(0);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoResult, setDemoResult] = useState<any>(null);
+  const [demoJob, setDemoJob] = useState<any>(null);
+  const demoLogRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = demoLogRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [demoJob && demoJob.logs ? demoJob.logs.length : 0]);
   const [stats, setStats] = useState<any>(null);
   const [statDrill, setStatDrill] = useState<any>(null);
   useEffect(() => {
@@ -676,25 +682,48 @@ export default function OverviewPage() {
       .finally(() => setDrawBusy(false));
   };
 
-  // 一键跑完演示：造数 → 推飞书 → 结算
+  // 一键跑完演示：异步任务 + 轮询过程 + 最终产物弹窗
   const runDemo = () => {
     const p = String((wfData && wfData.period) || wheelPeriod || '');
     if (!p) return;
     setDemoBusy(true);
     setDemoResult(null);
+    setDemoJob({ pct: 1, stage: '提交任务…', logs: [], done: false, elapsed: 0, period: p });
     fetch('/api/demo/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ period: p, n: 60 }),
+      body: JSON.stringify({ period: p, n: 60, async: true }),
     })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => r.json())
       .then((j) => {
-        if (j) setDemoResult(j);
-        setWfTick((n) => n + 1);
-        setSettleTick((n) => n + 1);
+        if (!j || !j.jobId) throw new Error((j && j.error) || '任务启动失败');
+        const id = j.jobId;
+        const tick = () => {
+          fetch(`/api/demo/job?id=${id}`, { cache: 'no-store' })
+            .then((r) => r.json())
+            .then((s) => {
+              if (!s || !s.ok) throw new Error((s && s.error) || '任务查询失败');
+              setDemoJob(s);
+              if (s.done) {
+                setDemoBusy(false);
+                setDemoResult(s.result || { ok: false, error: s.error });
+                setWfTick((n) => n + 1);
+                setSettleTick((n) => n + 1);
+                return;
+              }
+              window.setTimeout(tick, 700);
+            })
+            .catch((e) => {
+              setDemoBusy(false);
+              setDemoJob((x: any) => ({ ...(x || {}), done: true, stage: '查询中断', error: String(e.message || e) }));
+            });
+        };
+        window.setTimeout(tick, 350);
       })
-      .catch(() => setDemoResult({ ok: false, error: '网络不通，去阿里云版跑' }))
-      .finally(() => setDemoBusy(false));
+      .catch((e) => {
+        setDemoBusy(false);
+        setDemoJob((x: any) => ({ ...(x || {}), done: true, stage: '启动失败', error: String(e.message || e) }));
+      });
   };
 
   // 本期重新开始：记录/结算/进度归零，飞书本期行一并清掉
@@ -1604,6 +1633,87 @@ export default function OverviewPage() {
                   <div className="stat-foot">
                     合计 {stats.total.people} 人 / {stats.total.records} 人次 · 累计 ¥{Number(stats.total.amount).toLocaleString('zh-CN')} · 巅峰解锁率 {stats.total.peakUnlockRate}%
                   </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* 一键跑完 · 过程与产物弹窗 */}
+            {demoJob ? (
+              <div className="demo-mask" onClick={() => { if (demoJob.done) setDemoJob(null); }}>
+                <div className="demo-modal" onClick={(e) => e.stopPropagation()}>
+                  <header>
+                    <h3>
+                      {demoJob.done
+                        ? demoJob.result && demoJob.result.ok
+                          ? `✓ 第 ${demoJob.period || ''} 期已跑完`
+                          : '✕ 执行失败'
+                        : `⚡ 正在跑第 ${demoJob.period || ''} 期`}
+                    </h3>
+                    <span className="sp"></span>
+                    <span className="demo-elapsed">{((demoJob.elapsed || 0) / 1000).toFixed(1)}s</span>
+                    <button className="node-x" onClick={() => setDemoJob(null)}>✕</button>
+                  </header>
+                  <div className="demo-progress">
+                    <div className="demo-bar">
+                      <i style={{ width: `${demoJob.pct || 0}%` }} className={demoJob.done ? 'bar-done' : ''}></i>
+                    </div>
+                    <div className="demo-stage">
+                      <span>{demoJob.stage || '准备中'}</span>
+                      <b>{demoJob.pct || 0}%</b>
+                    </div>
+                  </div>
+                  <div className="demo-log" ref={demoLogRef}>
+                    {(demoJob.logs || []).map((l: any, i: number) => (
+                      <div className="demo-log-row" key={i}>
+                        <span className="dl-t">+{(l.t / 1000).toFixed(1)}s</span>
+                        <span className="dl-x">{l.text}</span>
+                      </div>
+                    ))}
+                    {!demoJob.done ? (
+                      <div className="demo-log-row live">
+                        <span className="dl-t">···</span>
+                        <span className="dl-x">执行中，不要关闭页面</span>
+                      </div>
+                    ) : null}
+                  </div>
+                  {demoJob.done && demoJob.result && demoJob.result.ok ? (
+                    <div className="demo-final">
+                      <div className="demo-kpis">
+                        <div className="dk"><b>{demoJob.result.records}</b><span>写入记录</span></div>
+                        <div className="dk"><b>{demoJob.result.summary.pass}</b><span>通过</span></div>
+                        <div className="dk"><b>{demoJob.result.summary.review}</b><span>待核</span></div>
+                        <div className="dk"><b>{demoJob.result.summary.reject}</b><span>驳回</span></div>
+                        <div className="dk"><b>{(demoJob.result.feishuFlush && demoJob.result.feishuFlush.pushed) || 0}</b><span>飞书同步</span></div>
+                      </div>
+                      <div className="da-title">最终产物 · 点开即下载</div>
+                      <div className="demo-artifacts">
+                        {(demoJob.result.artifacts || []).map((a: any) => (
+                          <a className="da-item" key={a.key} href={a.url} target="_blank" rel="noreferrer" download>
+                            <b>{a.name}</b>
+                            <small>{a.rows} 行</small>
+                            <span>下载 ↓</span>
+                          </a>
+                        ))}
+                      </div>
+                      <div className="demo-actions">
+                        <button className="btn" onClick={() => setDemoJob(null)}>
+                          关闭
+                        </button>
+                        <button className="btn primary" onClick={runDemo} disabled={demoBusy}>
+                          再跑一次
+                        </button>
+                      </div>
+                    </div>
+                  ) : demoJob.done ? (
+                    <div className="demo-final">
+                      <div className="demo-err">✕ {demoJob.error || (demoJob.result && demoJob.result.error) || '执行失败'}</div>
+                      <div className="demo-actions">
+                        <button className="btn" onClick={() => setDemoJob(null)}>
+                          关闭
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             ) : null}
