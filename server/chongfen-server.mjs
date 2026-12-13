@@ -576,6 +576,8 @@ async function demoRun(period, opts, jp) {
     markWorkflowStep(p, 'reviewed', rv > 0 ? `演示：${rv} 条待核已人工复核` : '演示：复核完成');
     markWorkflowStep(p, 'closed', '演示：三表已导出');
   } catch (e) {}
+  const agentSync = syncAgentSnapshot(p);
+  mark(`已同步给智能体：第 ${p} 期数据包（${summary.total} 条记录）`, 97);
   mark('流水线 8/8 收尾，产物可导出', 100);
   return {
     ok: true,
@@ -585,6 +587,7 @@ async function demoRun(period, opts, jp) {
     feishuQueued: queued,
     feishuFlush: flush,
     summary: { total: summary.total, pass: summary.pass, review: summary.review, reject: summary.reject },
+    agentSync,
     amount: summary.totalAmount != null ? summary.totalAmount : (summary.amount || 0),
     tables: {
       purchase: { name: '采购表', rows: t.purchase.rows.length },
@@ -1268,6 +1271,306 @@ function periodDetail(period) {
   };
 }
 
+// ===== 奖品查询（RAG 轻量向量库：字段精确匹配 + 字符 bigram 哈希向量余弦）=====
+const RAG_DIM = 256;
+const maskPhone = (p) => String(p || '').replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2');
+const normText = (s) => String(s || '')
+  .toLowerCase()
+  .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+  .replace(/\s+/g, '');
+
+function hashEmbed(text) {
+  const v = new Float32Array(RAG_DIM);
+  const t = normText(text);
+  for (let i = 0; i < t.length; i++) {
+    const g = t.slice(i, i + 2) || t[i];
+    let h = 2166136261;
+    for (let j = 0; j < g.length; j++) {
+      h ^= g.charCodeAt(j);
+      h = Math.imul(h, 16777619);
+    }
+    const idx = (h >>> 0) % RAG_DIM;
+    v[idx] += 1;
+  }
+  let n = 0;
+  for (let i = 0; i < RAG_DIM; i++) n += v[i] * v[i];
+  n = Math.sqrt(n) || 1;
+  for (let i = 0; i < RAG_DIM; i++) v[i] /= n;
+  return v;
+}
+function bigrams(text) {
+  const t = normText(text).replace(/[^0-9a-z\u4e00-\u9fa5]/g, '');
+  const set = new Set();
+  for (let i = 0; i < t.length - 1; i++) set.add(t.slice(i, i + 2));
+  if (!set.size && t) set.add(t);
+  return set;
+}
+const cosSim = (a, b) => {
+  let s = 0;
+  for (let i = 0; i < RAG_DIM; i++) s += a[i] * b[i];
+  return s;
+};
+
+let RAG_CACHE = { key: '', items: [] };
+function ragItems() {
+  const act = readActivity();
+  const recs = readRecords();
+  const key = `${REC_FILE}:${recs.length}:${(act && act.period) || ''}:${JSON.stringify((act && act.peakPrizes) || []).length}:${JSON.stringify((act && act.prizes) || []).length}`;
+  if (RAG_CACHE.key === key) return RAG_CACHE.items;
+  const items = [];
+  for (const r of recs) {
+    const poolText = r.pool === 'peak' ? '巅峰' : r.pool === 'normal' ? '进阶' : String(r.pool || '');
+    const doc = [
+      '第' + String(r.period || '') + '期', String(r.name || ''), String(r.gonghao || ''),
+      String(r.prize || ''), String(r.grade || ''), poolText, String(r.base || ''),
+      String(r.phone || ''), maskPhone(r.phone), String(r.amount || ''),
+    ].join(' ');
+    items.push({
+      type: 'record',
+      doc,
+      vec: hashEmbed(doc),
+      raw: {
+        period: String(r.period || ''), name: String(r.name || ''), phone: String(r.phone || ''),
+        gonghao: String(r.gonghao || ''), base: String(r.base || ''), prize: String(r.prize || ''),
+        grade: String(r.grade || ''), pool: poolText,
+        poolKey: r.pool || '', amount: Number(r.amount) || 0,
+        verdict: String(r.verdict || ''), note: String(r.auditNote || r.note || ''),
+        at: String(r.drawTime || r.createdAt || ''),
+      },
+    });
+  }
+  // 奖品目录也进库：即使当期还没人中，也能搜到奖品配置
+  const catalog = [
+    ...(((act && act.peakPrizes) || []).map((x) => ({ ...x, poolText: '巅峰' }))),
+    ...(((act && act.prizes) || []).map((x) => ({ ...x, poolText: '进阶' }))),
+  ];
+  for (const x of catalog) {
+    const doc = ['第' + String((act && act.period) || '') + '期', x.name, x.grade, x.poolText, String(x.price || ''), '奖品配置'].join(' ');
+    items.push({
+      type: 'prize',
+      doc,
+      vec: hashEmbed(doc),
+      raw: {
+        period: String((act && act.period) || ''), name: '奖品配置', phone: '', gonghao: '',
+        base: '', prize: String(x.name || ''), grade: String(x.grade || ''), pool: x.poolText,
+        poolKey: x.poolText === '巅峰' ? 'peak' : 'normal', amount: Number(x.price) || 0,
+        verdict: '', note: `库存 ${x.stock == null ? '-' : x.stock} 件 · 概率 ${x.prob == null ? '-' : x.prob}%`,
+        at: '',
+      },
+    });
+  }
+  RAG_CACHE = { key, items };
+  return items;
+}
+
+function ragSearch(q, opts) {
+  const t0 = Date.now();
+  const query = String(q || '').trim();
+  const limit = Math.min(30, Math.max(1, Number(opts && opts.limit) || 8));
+  const periodFilter = String((opts && opts.period) || '').replace(/[^\d]/g, '');
+  const items = ragItems();
+  const nq = normText(query);
+  const qDigits = nq.replace(/[^\d]/g, '');
+  // 纯数字查询（手机号 / 工号 / 期数）不做向量兜底，避免同号段互相召回
+  const digitMode = qDigits.length >= 5 && qDigits.length >= nq.length - 1;
+  const qv = nq && !digitMode ? hashEmbed(query) : null;
+  const periodQ = (nq.match(/^第?(\d{1,3})期?$/) || [])[1] || (periodFilter ? periodFilter : '');
+  const results = [];
+  for (const it of items) {
+    const r = it.raw;
+    if (periodFilter && r.period !== periodFilter) continue;
+    const hits = [];
+    let score = 0;
+    let sim = 0;
+    if (nq) {
+      if (qDigits.length >= 4 && (r.phone.includes(qDigits) || normText(maskPhone(r.phone)).includes(qDigits))) {
+        hits.push('手机号'); score = Math.max(score, 96 + (r.phone === qDigits ? 4 : 0));
+      }
+      if (qDigits.length >= 2 && r.gonghao && normText(r.gonghao) === nq) { hits.push('工号'); score = Math.max(score, 96); }
+      else if (qDigits.length >= 3 && r.gonghao && normText(r.gonghao).includes(qDigits)) { hits.push('工号'); score = Math.max(score, 82); }
+      if (nq.length >= 1 && r.name && normText(r.name) === nq) { hits.push('姓名'); score = Math.max(score, 94); }
+      else if (nq.length >= 2 && r.name && normText(r.name).includes(nq)) { hits.push('姓名'); score = Math.max(score, 78); }
+      if (r.prize && normText(r.prize).includes(nq)) { hits.push('奖品'); score = Math.max(score, nq.length >= 3 ? 88 : 70); }
+      if (r.grade && normText(r.grade).includes(nq)) { hits.push('奖项'); score = Math.max(score, 74); }
+      if (r.base && normText(r.base) === nq) { hits.push('基地'); score = Math.max(score, 72); }
+      if (r.note && normText(r.note).includes(nq)) { hits.push('备注'); score = Math.max(score, 52); }
+      if (periodQ && r.period === periodQ) { hits.push('期数'); score = Math.max(score, 68); }
+      if (qv) {
+        sim = cosSim(qv, it.vec);
+        // 字符 bigram 覆盖率：比长文本余弦更能抓住「吹风机 vs 负离子吹风机」这类近似
+        const qb = bigrams(nq);
+        const db = bigrams(normText(r.prize || '') + ' ' + normText(r.name || '') + ' ' + normText(r.note || ''));
+        let hitN = 0;
+        for (const g of qb) if (db.has(g)) hitN++;
+        const cover = qb.size ? hitN / qb.size : 0;
+        if (cover >= 0.5) {
+          hits.push('近似');
+          score = Math.max(score, Math.round(44 + cover * 40));
+        }
+      }
+    } else {
+      score = 1;
+    }
+    if (!score) continue;
+    results.push({
+      ...r,
+      phoneMasked: maskPhone(r.phone),
+      kind: it.type,
+      score,
+      sim: +(sim.toFixed(3)),
+      hits,
+    });
+  }
+  results.sort((a, b) => (b.score - a.score) || (b.sim - a.sim) || ((a.kind === 'record' ? 0 : 1) - (b.kind === 'record' ? 0 : 1)) || (Number(b.period) - Number(a.period)));
+  const best = results[0];
+  // 命中字段的精确结果优先：弱向量相关项只在离最佳很近时保留
+  const kept = best && best.hits && best.hits.length
+    ? results.filter((x) => (x.hits && x.hits.length) || x.score >= best.score * 0.85)
+    : results;
+  const picked = query ? kept.slice(0, limit) : kept.filter((x) => x.kind === 'record' && x.prize).slice(0, limit);
+  return {
+    ok: true,
+    q: query,
+    took: Date.now() - t0,
+    indexed: items.length,
+    dim: RAG_DIM,
+    total: kept.length,
+    results: picked,
+  };
+}
+
+// ===== 某期运营数据包（给智能体 / 周报用）=====
+function periodReport(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  const stats = periodStats(p);
+  const recs = periodRecords(p);
+  const prizes = [
+    ...(((act && act.peakPrizes) || []).map((x) => ({ ...x, pool: '巅峰' }))),
+    ...(((act && act.prizes) || []).map((x) => ({ ...x, pool: '进阶' }))),
+  ];
+  const pass = recs.filter((r) => r.verdict === 'pass');
+  const byPrize = {};
+  for (const r of pass) if (r.prize) byPrize[r.prize] = (byPrize[r.prize] || 0) + 1;
+  const sellThrough = prizes.map((x) => {
+    const got = Number(byPrize[x.name] || 0);
+    const stock = x.stock == null ? null : Number(x.stock);
+    const rate = stock ? +((got / stock) * 100).toFixed(1) : null;
+    return { name: x.name, pool: x.pool, grade: x.grade || '', price: Number(x.price) || 0, stock, got, rate, value: +((Number(x.price) || 0) * got).toFixed(2) };
+  }).sort((a, b) => b.got - a.got);
+  const reasons = {};
+  for (const r of recs) {
+    if (r.verdict === 'reject') {
+      const t = String(r.auditNote || r.note || '规则不通过').replace(/^[^，,]*[，,]/, '').slice(0, 28);
+      reasons[t] = (reasons[t] || 0) + 1;
+    }
+  }
+  const poolRate = (poolName) => {
+    const list = sellThrough.filter((x) => x.pool === poolName);
+    const stock = list.reduce((a, b) => a + (b.stock == null ? 0 : b.stock), 0);
+    const got = list.reduce((a, b) => a + b.got, 0);
+    return { got, stock, rate: stock ? +((got / stock) * 100).toFixed(1) : null, kinds: list.filter((x) => x.got > 0).length, total: list.length };
+  };
+  const prevP = String(Number(p) - 1);
+  const prev = readSettle(prevP);
+  const prevStats = prev ? periodStats(prevP) : null;
+  // 上一期快照里若没有有效记录（例如被重置过），不给环比，避免 0 基线误导
+  const prevS = prevStats && Number(prevStats.total.records) > 0 ? prevStats : null;
+  const delta = (cur, old) => (old == null || !Number(old) ? null : +(((cur - old) / old) * 100).toFixed(1));
+  const cmp = prevS ? {
+    period: prevP,
+    people: { cur: stats.total.people, prev: prevS.total.people, pct: delta(stats.total.people, prevS.total.people) },
+    records: { cur: stats.total.records, prev: prevS.total.records, pct: delta(stats.total.records, prevS.total.records) },
+    amount: { cur: stats.total.amount, prev: prevS.total.amount, pct: delta(stats.total.amount, prevS.total.amount) },
+    avg: { cur: stats.total.avg, prev: prevS.total.avg, pct: delta(stats.total.avg, prevS.total.avg) },
+  } : null;
+  const funnel = {
+    total: stats.total.records,
+    pass: stats.total.pass,
+    review: stats.total.review,
+    reject: stats.total.reject,
+    passRate: stats.total.records ? +((stats.total.pass / stats.total.records) * 100).toFixed(1) : 0,
+    reviewRate: stats.total.records ? +((stats.total.review / stats.total.records) * 100).toFixed(1) : 0,
+    rejectRate: stats.total.records ? +((stats.total.reject / stats.total.records) * 100).toFixed(1) : 0,
+  };
+  return {
+    ok: true,
+    period: p,
+    start: (act && act.start) || '',
+    end: (act && act.end) || '',
+    thresholds: stats.thresholds,
+    totals: stats.total,
+    peak: { records: stats.peak.records, people: stats.peak.people, amount: stats.peak.amount, avg: stats.peak.avg, issue: poolRate('巅峰') },
+    normal: { records: stats.normal.records, people: stats.normal.people, amount: stats.normal.amount, avg: stats.normal.avg, issue: poolRate('进阶') },
+    funnel,
+    byBase: stats.total.byBase,
+    sellThrough,
+    reasons: Object.entries(reasons).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([name, count]) => ({ name, count })),
+    cmp,
+    prizes: prizes.map((x) => ({ name: x.name, pool: x.pool, grade: x.grade || '', price: x.price, stock: x.stock, prob: x.prob })),
+  };
+}
+
+// 简报文本：直接喂给大模型
+function reportDigest(rep) {
+  if (!rep || !rep.ok) return '';
+  const money = (n) => Number(n || 0).toLocaleString('zh-CN');
+  const lines = [];
+  const day = (d) => String(d || '').slice(0, 10);
+  lines.push(`【第 ${rep.period} 期运营数据】${day(rep.start)} ~ ${day(rep.end)}`);
+  lines.push(`参与 ${rep.totals.people} 人 / ${rep.totals.records} 人次，累计金额 ¥${money(rep.totals.amount)}，人均 ¥${money(rep.totals.avg)}，巅峰解锁率 ${rep.totals.peakUnlockRate}%`);
+  const rateText = (x) => (x && x.rate != null ? `发放 ${x.got}/${x.stock} 件（${x.rate}%），${x.kinds}/${x.total} 个奖项已开出` : '未设库存');
+  lines.push(`巅峰池：${rep.peak.people} 人 / ${rep.peak.records} 人次 / ¥${money(rep.peak.amount)} / 人均 ¥${money(rep.peak.avg)} / ${rateText(rep.peak.issue)}`);
+  lines.push(`进阶池：${rep.normal.people} 人 / ${rep.normal.records} 人次 / ¥${money(rep.normal.amount)} / 人均 ¥${money(rep.normal.avg)} / ${rateText(rep.normal.issue)}`);
+  lines.push(`审核漏斗：通过 ${rep.funnel.pass}（${rep.funnel.passRate}%）、待核 ${rep.funnel.review}（${rep.funnel.reviewRate}%）、驳回 ${rep.funnel.reject}（${rep.funnel.rejectRate}%）`);
+  if (rep.reasons.length) lines.push(`驳回主因：${rep.reasons.map((r) => `${r.name}×${r.count}`).join('；')}`);
+  if (rep.byBase && rep.byBase.length) {
+    lines.push(`基地分布：${rep.byBase.map((b) => `${b.name} ${b.count} 人次 / ¥${money(b.amount)}`).join('；')}`);
+  }
+  if (rep.sellThrough && rep.sellThrough.length) {
+    lines.push(`奖品动销：${rep.sellThrough.slice(0, 10).map((x) => `${x.grade && x.grade.startsWith(x.pool) ? x.grade : x.pool + x.grade} ${x.name} 发${x.got}${x.stock != null ? '/' + x.stock : ''}${x.rate != null ? `(${x.rate}%)` : ''}`).join('；')}`);
+  }
+  if (rep.cmp) {
+    const c = rep.cmp;
+    const f = (x) => `${x.cur}${x.prev != null ? `（上期 ${x.prev}，${x.pct > 0 ? '+' : ''}${x.pct}%）` : ''}`;
+    lines.push(`环比第 ${c.period} 期：人数 ${f(c.people)}；人次 ${f(c.records)}；金额 ${f(c.amount)}；人均 ${f(c.avg)}`);
+  } else {
+    lines.push('环比：暂无上一期快照，不做同比结论');
+  }
+  return lines.join('\n');
+}
+
+const AGENT_DIR = path.join(DATA_DIR, 'agent-sync');
+function syncAgentSnapshot(period) {
+  try {
+    const out = agentContext(period);
+    fs.mkdirSync(AGENT_DIR, { recursive: true });
+    fs.writeFileSync(path.join(AGENT_DIR, `${String(out.period).replace(/[^\w.\-]/g, '_')}.json`), JSON.stringify(out, null, 2));
+    return { ok: true, period: out.period, at: out.syncedAt, digest: out.digest };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+
+function agentContext(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  const rep = periodReport(p);
+  const recs = periodRecords(p);
+  const samples = recs.filter((r) => r.verdict === 'pass').slice(0, 5).map((r) => ({
+    name: r.name, phone: maskPhone(r.phone), base: r.base, prize: r.prize, grade: r.grade, amount: r.amount,
+  }));
+  return {
+    ok: true,
+    period: p,
+    syncedAt: new Date().toISOString(),
+    report: rep,
+    digest: reportDigest(rep),
+    samples,
+    searchable: recs.length,
+  };
+}
+
 // —— 模拟抽奖（演示：忽略活动起止时间，按概率发奖）——
 async function demoDraw(period, body) {
   const act = readActivity();
@@ -1520,6 +1823,7 @@ function reviewRecord(period, requestId, action, note) {
   }
   if (!hit) return { ok: false, error: '没找到这条记录' };
   const summary = settlePeriod(p);
+  try { syncAgentSnapshot(p); } catch (e) {}
   try {
     const rv = Number(summary.review || 0);
     if (rv > 0) {
@@ -1637,6 +1941,26 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && (path === '/api/workflow' || path === '/workflow')) {
     const period = url.searchParams.get('period') || (readActivity() && readActivity().period) || '';
     send(res, 200, workflowState(period));
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/search' || path === '/search')) {
+    const out = ragSearch(url.searchParams.get('q') || '', {
+      limit: url.searchParams.get('limit'),
+      period: url.searchParams.get('period'),
+    });
+    send(res, 200, out);
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/report' || path === '/report')) {
+    const rep = periodReport(url.searchParams.get('period') || '');
+    send(res, 200, { ...rep, digest: reportDigest(rep) });
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/agent/context' || path === '/agent/context')) {
+    send(res, 200, agentContext(url.searchParams.get('period') || ''));
     return;
   }
 
@@ -1777,6 +2101,12 @@ const server = http.createServer(async (req, res) => {
       }
       const out = await demoRun(body.period, body);
       send(res, out.ok ? 200 : 400, out);
+      return;
+    }
+
+    if (path === '/api/agent/sync' || path === '/agent/sync') {
+      const out = syncAgentSnapshot(body.period);
+      send(res, out.ok ? 200 : 500, out);
       return;
     }
 

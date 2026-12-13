@@ -1,4 +1,4 @@
-import { AGENT_SYSTEM_PROMPT, AGENT_SCENES } from '@/data/agentPrompt';
+import { AGENT_SYSTEM_PROMPT, AGENT_SCENES, AGENT_SCENE_PROMPTS } from '@/data/agentPrompt';
 import { auditRecords, summarize, toCsv, DEFAULT_AUDIT_OPTIONS, type RawRecord, type AuditResult } from '@/utils/auditRules';
 import '@/styles/bakery.css';
 import avatarImg from '@/assets/desserts/png/avatar.png';
@@ -449,6 +449,8 @@ export default function OverviewPage() {
   const [agentMsgs, setAgentMsgs] = useState<{ role: 'user' | 'assistant'; content: string }[]>([]);
   const [agentInput, setAgentInput] = useState('');
   const [agentScene, setAgentScene] = useState<string>(AGENT_SCENES[0]);
+  const [agentCtx, setAgentCtx] = useState<any>(null);
+  const [agentSyncBusy, setAgentSyncBusy] = useState(false);
   const [agentBusy, setAgentBusy] = useState(false);
   const [auditRaw, setAuditRaw] = useState('');
   const [auditResults, setAuditResults] = useState<AuditResult[]>([]);
@@ -1281,6 +1283,36 @@ export default function OverviewPage() {
     }
   };
 
+  const loadAgentCtx = useCallback((period?: string) => {
+    setAgentSyncBusy(true);
+    const p = String(period || (wfData && wfData.period) || wheelPeriod || '');
+    fetch(`/api/agent/context${p ? `?period=${encodeURIComponent(p)}` : ''}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => { if (j && j.ok) setAgentCtx(j); })
+      .catch(() => setAgentCtx(null))
+      .finally(() => setAgentSyncBusy(false));
+  }, [wfData, wheelPeriod]);
+
+  const syncAgentData = useCallback(() => {
+    setAgentSyncBusy(true);
+    const p = String((wfData && wfData.period) || wheelPeriod || '');
+    fetch('/api/agent/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period: p }),
+    })
+      .then((r) => r.json())
+      .then((j) => {
+        if (j && j.ok) loadAgentCtx(j.period);
+      })
+      .catch(() => loadAgentCtx(p))
+      .finally(() => setAgentSyncBusy(false));
+  }, [wfData, wheelPeriod, loadAgentCtx]);
+
+  useEffect(() => {
+    if (view === 'agent' && !agentCtx) loadAgentCtx();
+  }, [view, agentCtx, loadAgentCtx]);
+
   const sendAgent = async (text: string) => {
     const q = text.trim();
     if (!q || agentBusy) return;
@@ -1303,7 +1335,14 @@ export default function OverviewPage() {
           model: apiConfig.modelName.trim() || 'deepseek-chat',
           temperature: 0.3,
           messages: [
-            { role: 'system', content: AGENT_SYSTEM_PROMPT },
+            {
+              role: 'system',
+              content:
+                AGENT_SYSTEM_PROMPT +
+                (agentCtx && agentCtx.digest
+                  ? `\n\n# 本期真实数据（由工作台自动同步，${agentCtx.syncedAt ? String(agentCtx.syncedAt).slice(0, 16).replace('T', ' ') : ''}）\n${agentCtx.digest}\n（以上为系统口径，引用时直接用这些数字，不要自行估算。）`
+                  : ''),
+            },
             ...nextMsgs,
           ],
         }),
@@ -1430,6 +1469,8 @@ export default function OverviewPage() {
                 </span>
               </span>
             </div>
+
+            <PrizeSearch />
 
             {/* 本期流水线（8 步状态机） */}
             <div className="panel wf-panel">
@@ -2154,12 +2195,46 @@ export default function OverviewPage() {
                     )}
                   </header>
                   <div className="pad">
+                    <div className={`agent-sync${agentCtx ? ' on' : ''}`}>
+                      <span className="as-dot"></span>
+                      <span className="as-text">
+                        {agentCtx ? (
+                          <>
+                            已同步第 <b>{agentCtx.period}</b> 期 · {agentCtx.report.totals.records} 人次 · 通过 {agentCtx.report.funnel.pass} · 金额 ¥
+                            {Number(agentCtx.report.totals.amount || 0).toLocaleString('zh-CN')} · 可检索 {agentCtx.searchable} 条
+                          </>
+                        ) : agentSyncBusy ? (
+                          '正在同步本期数据…'
+                        ) : (
+                          '还没同步本期数据，点右侧重新同步（也能直接聊选品与话术）'
+                        )}
+                      </span>
+                      <span className="sp"></span>
+                      <button className="as-btn" onClick={syncAgentData} disabled={agentSyncBusy}>
+                        ↻ 重新同步
+                      </button>
+                      {agentCtx ? (
+                        <button
+                          className="as-btn primary"
+                          onClick={() => {
+                            setAgentScene('运营周报 + 迭代策略');
+                            setAgentInput(AGENT_SCENE_PROMPTS['周报']);
+                          }}
+                        >
+                          一键生成周报
+                        </button>
+                      ) : null}
+                    </div>
                     <div className="agent-scenes">
                       {AGENT_SCENES.map((sc) => (
                         <button
                           key={sc}
                           className={`agent-chip${agentScene === sc ? ' on' : ''}`}
-                          onClick={() => setAgentScene(sc)}
+                          onClick={() => {
+                            setAgentScene(sc);
+                            const key = Object.keys(AGENT_SCENE_PROMPTS).find((k) => sc.includes(k));
+                            if (key) setAgentInput(AGENT_SCENE_PROMPTS[key]);
+                          }}
                         >
                           {sc}
                         </button>
@@ -2168,9 +2243,9 @@ export default function OverviewPage() {
                     <div className="agent-log">
                       {agentMsgs.length === 0 ? (
                         <div className="agent-empty">
-                          <p>告诉我期数、日期范围和你手上的奖品清单，我会直接给出奖池、双模板话术和 11 列成本表。</p>
+                          <p>本期数据已经同步过来了，可以直接点场景标签生成内容；新一期方案也可以直接报期数、日期和奖品清单。</p>
                           <p className="agent-empty-hint">
-                            例：第 95 期，12.1-12.7，巅峰 4 件预算 40 元内，进阶 8 件二选一预算 20 元内，帮我排一版。
+                            例：第 101 期，12.31-1.6，巅峰 4 件预算 40 元内，进阶 8 件二选一预算 20 元内，帮我排一版，并给这期周报。
                           </p>
                         </div>
                       ) : (
@@ -2201,7 +2276,7 @@ export default function OverviewPage() {
                       </button>
                     </div>
                     <p className="api-note agent-note">
-                      当前场景：{agentScene}。对话只在本页内存里，刷新即清空；密钥保存在本机浏览器，不随站点发布。
+                      当前场景：{agentScene}。本期数据由工作台自动同步（每次跑完一期、每次人工复核后都会刷新）。对话只在本页内存里，刷新即清空；密钥保存在服务器，不进浏览器。
                     </p>
                   </div>
                 </div>
@@ -2925,6 +3000,156 @@ function BasePie({ data, total, accent, active, onPick }: any) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/* —— 奖品查询系统（RAG：字段精确 + 字符向量召回）—— */
+const SEARCH_TIPS = ['护手霜', '第 100 期', '张歆晨', 'DEMO21', '合肥', '13830000020'];
+const VERDICT_LABEL: Record<string, string> = { pass: '通过', review: '待核', reject: '驳回' };
+
+function PrizeSearch() {
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<string>('');
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    const text = q.trim();
+    if (!text) {
+      setRes(null);
+      setErr('');
+      return;
+    }
+    const t = window.setTimeout(() => {
+      setBusy(true);
+      setErr('');
+      fetch(`/api/search?q=${encodeURIComponent(text)}&limit=10`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((j) => {
+          if (!j || !j.ok) throw new Error((j && j.error) || '检索失败');
+          setRes(j);
+          setOpen(true);
+        })
+        .catch(() => setErr('检索库只在阿里云版可用（GitHub 展示版是静态页）'))
+        .finally(() => setBusy(false));
+    }, 260);
+    return () => window.clearTimeout(t);
+  }, [q]);
+
+  const rows = (res && res.results) || [];
+
+  return (
+    <div className="ps">
+      <div className="ps-head">
+        <b>奖品查询系统</b>
+        <span className="ps-sub">手机号 / 姓名 / 工号 / 奖品 / 期数</span>
+        <span className="sp"></span>
+        {res ? (
+          <span className="ps-meta">
+            {res.total} 条命中 · 索引 {res.indexed} · {res.took}ms · {res.dim} 维向量
+          </span>
+        ) : (
+          <span className="ps-meta">{busy ? '检索中…' : '输入关键词即时检索'}</span>
+        )}
+      </div>
+      <div className={`ps-box${open && q ? ' on' : ''}`}>
+        <svg className="ps-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M16.5 16.5L21 21" strokeLinecap="round" />
+        </svg>
+        <input
+          className="ps-input"
+          value={q}
+          placeholder="试试：护手霜 / 第 100 期 / 张歆晨 / DEMO21 / 13830000020"
+          onChange={(e) => setQ(e.target.value)}
+          onFocus={() => q && setOpen(true)}
+        />
+        {q ? (
+          <button className="ps-clear" onClick={() => { setQ(''); setOpen(false); setRes(null); }}>
+            ✕
+          </button>
+        ) : null}
+      </div>
+      {!q ? (
+        <div className="ps-tips">
+          {SEARCH_TIPS.map((t) => (
+            <button key={t} className="ps-tip" onClick={() => setQ(t)}>
+              {t}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {err ? <div className="ps-err">{err}</div> : null}
+      {open && q && res ? (
+        <div className="ps-panel">
+          {rows.length === 0 ? (
+            <div className="ps-empty">
+              没有命中。换个写法试试：奖品只输关键词（如「护手霜」）、期数写「第 100 期」、手机号可只输后 4 位。
+            </div>
+          ) : (
+            <>
+              <div className="ps-cols">
+                <span>期数</span>
+                <span>姓名</span>
+                <span>手机号</span>
+                <span>工号</span>
+                <span>奖品</span>
+                <span>基地</span>
+                <span>金额</span>
+                <span>结论</span>
+              </div>
+              {rows.map((r: any, i: number) => {
+                const key = `${r.period}-${r.name}-${r.phone}-${i}`;
+                const isOn = detail === key;
+                return (
+                  <div key={key} className="ps-item-wrap">
+                    <button className={`ps-row${isOn ? ' on' : ''}`} onClick={() => setDetail(isOn ? '' : key)}>
+                      <span className="c1">{r.period}</span>
+                      <span className="c2">{r.name}</span>
+                      <span className="c3">{r.phoneMasked || '—'}</span>
+                      <span className="c4">{r.gonghao || '—'}</span>
+                      <span className="c5">{r.prize || '—'}</span>
+                      <span className="c6">{r.base || '—'}</span>
+                      <span className="c7">¥{Number(r.amount || 0).toLocaleString('zh-CN')}</span>
+                      <span className={`c8 v-${r.verdict || 'prize'}`}>{VERDICT_LABEL[r.verdict] || '配置'}</span>
+                    </button>
+                    {isOn ? (
+                      <div className="ps-detail">
+                        <div className="psd-kv">
+                          <span>奖池</span>
+                          <b>{r.grade && r.grade.startsWith(r.pool) ? r.grade : `${r.pool}${r.grade ? ` · ${r.grade}` : ''}`}</b>
+                          <span>命中字段</span><b>{(r.hits || []).join(' / ') || '向量相似'}</b>
+                          <span>相关度</span><b>{r.score} 分（余弦 {r.sim}）</b>
+                          <span>备注</span><b>{r.note || '—'}</b>
+                        </div>
+                        <div className="psd-acts">
+                          {r.kind === 'record' ? (
+                            <>
+                              <button className="btn psd-btn" onClick={() => setQ(String(r.phone || r.name || ''))}>
+                                以该手机号继续查
+                              </button>
+                              <button className="btn psd-btn" onClick={() => setQ(r.name || '')}>
+                                查这个人的全部记录
+                              </button>
+                            </>
+                          ) : (
+                            <button className="btn psd-btn" onClick={() => setQ(r.prize || '')}>
+                              看这件奖品都发给了谁
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }
