@@ -160,7 +160,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
   <div class="page-head">
     <div>
       <h1>原料货架 · <em>选品库</em></h1>
-      <div class="sub" id="sub">90–93 期历史选品全量库（308 件），按档位锚点价匹配，点一下归入本期配方</div>
+      <div class="sub" id="sub">90–93 期历史选品全量库，按档位锚点价匹配，点一下归入本期配方</div>
     </div>
   </div>
 
@@ -338,6 +338,9 @@ function swapTier(t){
 }
 
 function render(){
+  const n = (DATA.items||[]).length;
+  const subEl = $('sub');
+  if (subEl && n) subEl.textContent = `90–93 期历史选品全量库（${n} 件），按档位锚点价匹配，点一下归入本期配方`;
   // 档位
   const tiers = $('tiers'); tiers.innerHTML = '';
   TIERS.forEach(t => {
