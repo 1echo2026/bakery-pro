@@ -3185,3 +3185,19 @@
 .bakery-app .agent-sync .as-btn.primary { background: #b26a3c; border-color: #b26a3c; color: #fff; }
 .bakery-app .agent-sync .as-btn.primary:hover { background: #9c5a30; }
 .bakery-app .agent-sync .as-btn:disabled { opacity: .55; cursor: default; }
+
+/* 智能体富文本（表格/标题/代码块） */
+.bakery-app .agent-rich { display: flex; flex-direction: column; gap: 6px; }
+.bakery-app .agent-p { margin: 0; line-height: 1.7; white-space: pre-wrap; }
+.bakery-app .agent-h { font-weight: 600; color: #6b4a2f; line-height: 1.5; }
+.bakery-app .agent-h1 { font-size: 14px; margin-top: 4px; }
+.bakery-app .agent-h2 { font-size: 13px; margin-top: 6px; }
+.bakery-app .agent-h3, .bakery-app .agent-h4 { font-size: 12.5px; margin-top: 4px; }
+.bakery-app .agent-li { display: flex; gap: 6px; line-height: 1.65; }
+.bakery-app .agent-li-dot { color: #c9a184; flex: none; }
+.bakery-app .agent-table-wrap { overflow-x: auto; border: 1px solid #f0e5db; border-radius: 8px; }
+.bakery-app .agent-table { border-collapse: collapse; width: 100%; font-size: 11.5px; }
+.bakery-app .agent-table th { background: #fdf3ea; color: #6b4a2f; font-weight: 600; text-align: left; padding: 5px 8px; border-bottom: 1px solid #f0e5db; white-space: nowrap; }
+.bakery-app .agent-table td { padding: 5px 8px; border-bottom: 1px solid #f8f0e8; color: #5a4535; }
+.bakery-app .agent-table tr:last-child td { border-bottom: none; }
+.bakery-app .agent-pre { margin: 0; background: #2f2620; color: #eadfd3; border-radius: 8px; padding: 9px 11px; font-size: 11.5px; line-height: 1.65; overflow-x: auto; white-space: pre-wrap; }

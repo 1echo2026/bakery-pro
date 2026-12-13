@@ -2252,7 +2252,9 @@ export default function OverviewPage() {
                         agentMsgs.map((m, i) => (
                           <div key={i} className={`agent-msg ${m.role}`}>
                             <span className="agent-role">{m.role === 'user' ? '我' : '智能体'}</span>
-                            <div className="agent-text">{m.content}</div>
+                            <div className="agent-text">
+                              {m.role === 'assistant' ? <AgentText text={m.content} /> : m.content}
+                            </div>
                           </div>
                         ))
                       )}
@@ -3152,4 +3154,103 @@ function PrizeSearch() {
       ) : null}
     </div>
   );
+}
+
+/* —— 智能体输出渲染：支持标题 / 粗体 / 表格 / 列表 / 代码块 —— */
+function inlineMd(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((p, i) =>
+    p.startsWith('**') && p.endsWith('**') ? <b key={i}>{p.slice(2, -2)}</b> : <span key={i}>{p}</span>,
+  );
+}
+
+function AgentText({ text }: { text: string }) {
+  const lines = String(text || '').split('\n');
+  const out: any[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line.trim())) {
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) {
+        buf.push(lines[i]);
+        i++;
+      }
+      i++;
+      out.push(
+        <pre className="agent-pre" key={`c${out.length}`}>
+          {buf.join('\n')}
+        </pre>,
+      );
+      continue;
+    }
+    if (/^\s*\|/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|?\s*$/.test(lines[i + 1])) {
+      const cells = (s: string) =>
+        s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+      const head = cells(line);
+      const body: string[][] = [];
+      i += 2;
+      while (i < lines.length && /^\s*\|/.test(lines[i])) {
+        body.push(cells(lines[i]));
+        i++;
+      }
+      out.push(
+        <div className="agent-table-wrap" key={`t${out.length}`}>
+          <table className="agent-table">
+            <thead>
+              <tr>
+                {head.map((h, k) => (
+                  <th key={k}>{inlineMd(h)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {body.map((r, ri) => (
+                <tr key={ri}>
+                  {r.map((c, ci) => (
+                    <td key={ci}>{inlineMd(c)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+    const hm = line.match(/^(#{1,4})\s+(.*)$/);
+    if (hm) {
+      const lvl = hm[1].length;
+      out.push(
+        <div className={`agent-h agent-h${lvl}`} key={`h${out.length}`}>
+          {inlineMd(hm[2])}
+        </div>,
+      );
+      i++;
+      continue;
+    }
+    const bm = line.match(/^\s*[-*]\s+(.*)$/);
+    if (bm) {
+      out.push(
+        <div className="agent-li" key={`l${out.length}`}>
+          <span className="agent-li-dot">•</span>
+          <span>{inlineMd(bm[1])}</span>
+        </div>,
+      );
+      i++;
+      continue;
+    }
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    out.push(
+      <p className="agent-p" key={`p${out.length}`}>
+        {inlineMd(line)}
+      </p>,
+    );
+    i++;
+  }
+  return <div className="agent-rich">{out}</div>;
 }
