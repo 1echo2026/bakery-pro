@@ -3226,3 +3226,69 @@
 .bakery-app *::-webkit-scrollbar-thumb:hover { background: #c79c78; }
 .bakery-app .demo-log::-webkit-scrollbar-track { background: #fbf4ec; }
 .bakery-app .demo-log::-webkit-scrollbar-thumb { background: #ddbea2; border: 2px solid #fbf4ec; }
+
+/* 建期弹窗 · 名额试算 */
+.bakery-app .sim-plan { margin: 12px 0 4px; border: 1px solid #f2e3d5; background: #fffdfa; border-radius: 12px; padding: 12px 13px 10px; }
+.bakery-app .sp-head { display: flex; align-items: center; gap: 10px; }
+.bakery-app .sp-head b { font-size: 12.5px; color: #5a3f2a; }
+.bakery-app .sp-people { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #8a6f5c; }
+.bakery-app .sp-people .field { width: 72px; padding: 4px 7px; font-size: 12px; text-align: center; }
+.bakery-app .sp-refresh { font-size: 11.5px; padding: 4px 10px; }
+.bakery-app .sp-kpis { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+.bakery-app .sp-kpis .spk { font-size: 11.5px; color: #7a5f4a; background: #fdf7f1; border: 1px solid #f4e7db; border-radius: 8px; padding: 4px 9px; }
+.bakery-app .sp-kpis .spk b { color: #b0663c; }
+.bakery-app .sp-kpis .spk.peak { background: #fdf3ea; border-color: #f2ddc9; }
+.bakery-app .sp-kpis .spk.normal { background: #f2f7f0; border-color: #ddeada; }
+.bakery-app .sp-kpis .spk.normal b { color: #4d7c4a; }
+.bakery-app .sp-items { margin-top: 9px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px 8px; max-height: 132px; overflow: auto; }
+.bakery-app .sp-item { display: flex; align-items: center; gap: 6px; font-size: 11.3px; color: #6b4a2f; background: #fffaf5; border: 1px solid #f5e9dd; border-radius: 7px; padding: 4px 8px; }
+.bakery-app .sp-item em { font-style: normal; font-size: 10px; color: #a8795a; background: #fbeee2; border-radius: 4px; padding: 1px 4px; }
+.bakery-app .sp-item.normal em { color: #4d7c4a; background: #eaf3e7; }
+.bakery-app .sp-item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bakery-app .sp-item b { font-size: 11px; color: #b0663c; }
+.bakery-app .sp-item small { color: #9a8069; font-size: 10.5px; }
+.bakery-app .sp-tip { font-size: 11.5px; color: #a08a76; margin: 8px 0 0; }
+
+/* 审核表预览弹窗 */
+.bakery-app .sim-mask { position: fixed; inset: 0; z-index: 97; background: rgba(48, 33, 20, .34); display: flex; align-items: center; justify-content: center; padding: 3vh 2vw; }
+.bakery-app .sim-card { width: min(1180px, 96vw); max-height: 94vh; display: flex; flex-direction: column; background: #fffdfa; border: 1px solid #f1e2d4; border-radius: 16px; box-shadow: 0 26px 60px rgba(70, 46, 26, .26); overflow: hidden; }
+.bakery-app .sim-card > header { display: flex; align-items: center; gap: 10px; padding: 13px 18px; border-bottom: 1px solid #f6ebdf; background: #fffdf9; }
+.bakery-app .sim-card > header b { font-size: 13.5px; color: #5a3f2a; }
+.bakery-app .sim-x { border: none; background: none; font-size: 17px; color: #b59a83; cursor: pointer; line-height: 1; }
+.bakery-app .sim-loading { padding: 60px 20px; text-align: center; font-size: 12.5px; color: #8a6f5c; }
+.bakery-app .sim-loading.err { color: #b0463c; }
+.bakery-app .sim-kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px 18px 6px; }
+.bakery-app .sim-kpis .sk { background: #fdf7f1; border: 1px solid #f4e7db; border-radius: 10px; padding: 8px 10px; text-align: center; }
+.bakery-app .sim-kpis .sk b { display: block; font-size: 15px; color: #5a3f2a; font-variant-numeric: tabular-nums; }
+.bakery-app .sim-kpis .sk span { font-size: 10.5px; color: #a08872; }
+.bakery-app .sim-kpis .sk.pass { background: #f2f7f0; border-color: #ddeada; }
+.bakery-app .sim-kpis .sk.pass b { color: #4d7c4a; }
+.bakery-app .sim-kpis .sk.review { background: #fdf6e9; border-color: #f3e6c8; }
+.bakery-app .sim-kpis .sk.review b { color: #a67c25; }
+.bakery-app .sim-kpis .sk.reject { background: #fdf0ee; border-color: #f7ddd8; }
+.bakery-app .sim-kpis .sk.reject b { color: #b0463c; }
+.bakery-app .sim-reasons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 18px 4px; font-size: 11px; color: #8a6f5c; }
+.bakery-app .sim-reasons em { font-style: normal; color: #b0663c; font-weight: 600; }
+.bakery-app .sim-reasons span { background: #fdf5ec; border: 1px solid #f4e4d2; border-radius: 6px; padding: 2px 7px; }
+.bakery-app .sim-reasons span b { color: #8a4b25; }
+.bakery-app .sim-table-wrap { margin: 6px 18px 0; flex: 1; overflow: auto; border: 1px solid #f3e6d9; border-radius: 10px; }
+.bakery-app .sim-table-wrap table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.3px; }
+.bakery-app .sim-table-wrap thead th { position: sticky; top: 0; z-index: 1; background: #fdf5ec; color: #8a6f5c; font-weight: 600; text-align: left; padding: 7px 8px; white-space: nowrap; border-bottom: 1px solid #f1e0cf; }
+.bakery-app .sim-table-wrap tbody td { padding: 6px 8px; border-bottom: 1px solid #f8efe6; color: #6b4a2f; white-space: nowrap; }
+.bakery-app .sim-table-wrap tbody tr.v-reject td { background: #fffafa; }
+.bakery-app .sim-table-wrap tbody tr.v-review td { background: #fffdf6; }
+.bakery-app .sim-table-wrap td.note { max-width: 330px; overflow: hidden; text-overflow: ellipsis; color: #9a8069; }
+.bakery-app .miss { color: #c9a3a0; font-style: normal; }
+.bakery-app .sim-v { font-size: 10.5px; border-radius: 5px; padding: 1px 6px; }
+.bakery-app .sim-v.pass { background: #e9f3e6; color: #3f7038; }
+.bakery-app .sim-v.review { background: #fdf4dd; color: #96701b; }
+.bakery-app .sim-v.reject { background: #fbe9e6; color: #a53f36; }
+.bakery-app .sim-foot { display: flex; align-items: center; gap: 8px; padding: 11px 18px 13px; }
+.bakery-app .sim-tip { font-size: 11.3px; color: #9a8069; margin-right: auto; }
+.bakery-app .sim-done { padding: 14px 18px 6px; }
+.bakery-app .sim-hint { font-size: 11.8px; color: #8a6f5c; margin: 10px 0 8px; }
+.bakery-app .sim-arts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.bakery-app .sim-arts .sa { display: flex; align-items: center; gap: 8px; text-decoration: none; background: #fffaf5; border: 1px solid #f2e3d4; border-radius: 9px; padding: 9px 11px; color: #6b4a2f; }
+.bakery-app .sim-arts .sa b { font-size: 12px; }
+.bakery-app .sim-arts .sa small { color: #a08872; font-size: 10.5px; }
+.bakery-app .sim-arts .sa span { margin-left: auto; color: #b0663c; font-size: 11px; }

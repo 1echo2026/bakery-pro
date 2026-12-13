@@ -661,6 +661,375 @@ function clearDemo(batch) {
   return { ok: true, batch: b, removed, kept };
 }
 
+
+/* ===== 真实跑一期：按成本表比例配名额 → 400 条抽奖记录 → 审核表 → 出表 ===== */
+const SIM_BASE_WEIGHT = [['郑州', 18], ['武汉', 16], ['成都', 15], ['西安', 14], ['北京', 14], ['新乡', 12], ['合肥', 11]];
+const SIM_ANOMALIES = [
+  { key: 'phone', label: '手机号格式错误' },
+  { key: 'gonghao', label: '缺工号' },
+  { key: 'base', label: '基地不在名单（南京）' },
+  { key: 'early', label: '早于活动开始日' },
+  { key: 'late', label: '晚于活动结束日' },
+  { key: 'dup', label: '同一手机号重复抽奖' },
+  { key: 'low', label: '金额低于门槛' },
+  { key: 'lowpeak', label: '巅峰池金额不足' },
+  { key: 'notime', label: '缺中奖时间' },
+  { key: 'noname', label: '缺姓名' },
+  { key: 'boundary', label: '金额正好卡门槛' },
+];
+
+function simAlloc(list, count, pool) {
+  const items = (list || []).filter((x) => Number(x.price) > 0);
+  const total = items.reduce((a, x) => a + (Number(x.stock) || 0), 0) || 1;
+  const groups = {};
+  for (const x of items) {
+    const g = x.grade || '未分级';
+    (groups[g] = groups[g] || []).push(x);
+  }
+  const grades = Object.keys(groups);
+  let left = count;
+  const out = [];
+  grades.forEach((g, gi) => {
+    const arr = groups[g];
+    const gStock = arr.reduce((a, x) => a + (Number(x.stock) || 0), 0);
+    let c = gi === grades.length - 1 ? left : Math.round((count * gStock) / total);
+    c = Math.max(0, Math.min(left, c));
+    left -= c;
+    const per = Math.floor(c / arr.length);
+    const rem = c - per * arr.length;
+    arr.forEach((x, j) => out.push({ ...x, pool, count: per + (j < rem ? 1 : 0) }));
+  });
+  return out;
+}
+
+function simPlanOf(act, people) {
+  const n = Math.max(20, Math.min(2000, Math.round(Number(people) || 400)));
+  const pkStock = ((act && act.peakPrizes) || []).reduce((a, x) => a + (Number(x.stock) || 0), 0);
+  const nmStock = ((act && act.prizes) || []).reduce((a, x) => a + (Number(x.stock) || 0), 0);
+  const tot = pkStock + nmStock || 1;
+  const peakCount = Math.min(n, Math.round((n * pkStock) / tot));
+  const normalCount = n - peakCount;
+  const peakItems = simAlloc(act && act.peakPrizes, peakCount, 'peak');
+  const normalItems = simAlloc(act && act.prizes, normalCount, 'normal');
+  const items = [...peakItems, ...normalItems].map((x) => ({
+    name: x.name || '',
+    grade: x.grade || '',
+    pool: x.pool,
+    price: Number(x.price) || 0,
+    count: Number(x.count) || 0,
+    cost: +((Number(x.price) || 0) * (Number(x.count) || 0)).toFixed(2),
+  }));
+  const peakBudget = +items.filter((x) => x.pool === 'peak').reduce((a, x) => a + x.cost, 0).toFixed(2);
+  const normalBudget = +items.filter((x) => x.pool === 'normal').reduce((a, x) => a + x.cost, 0).toFixed(2);
+  const budget = +(peakBudget + normalBudget).toFixed(2);
+  return {
+    ok: true,
+    people: n,
+    peakCount,
+    normalCount,
+    peakRatio: +((peakCount / n) * 100).toFixed(1),
+    normalRatio: +((normalCount / n) * 100).toFixed(1),
+    peakBudget,
+    normalBudget,
+    budget,
+    avgCost: +(budget / n).toFixed(2),
+    baseStock: { peak: pkStock, normal: nmStock },
+    rules: { minAmount: Number(act && act.minAmount) || 999, peakAmount: Number(act && act.peakAmount) || 20000, maxDraws: Number(act && act.maxDraws) || 1 },
+    items,
+  };
+}
+
+function makeSimRecords(act, plan, batch) {
+  const { sd, ed } = demoPeriodWindow(act);
+  const startMs = Date.parse(sd + 'T00:00:00+08:00');
+  const endMs = Date.parse(ed + 'T23:59:59+08:00');
+  const span = Math.max(1, endMs - startMs);
+  const n = Math.max(1, Number(plan.people) || 400);
+  const pad = (v) => String(v).padStart(2, '0');
+  const phoneOf = (i) => '138' + String(40000000 + i).padStart(8, '0');
+
+  const slotsOf = (pool) => {
+    const out = [];
+    for (const it of plan.items) {
+      if (it.pool !== pool) continue;
+      for (let k = 0; k < it.count; k++) out.push(it);
+    }
+    return out;
+  };
+  const peakSlots = slotsOf('peak');
+  const normalSlots = slotsOf('normal');
+  // 名额顺序打散：避免前几十条全是同一件奖品，观感与真实抽奖一致
+  let seed = 20270114;
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const shuffle = (arr) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  };
+  shuffle(peakSlots);
+  shuffle(normalSlots);
+  // 巅峰名额按比例均匀散开，避免"前 91 条全是巅峰"
+  const peakSet = new Set();
+  const wantPeak = Math.min(n, Number(plan.peakCount) || 0);
+  for (let k = 0; k < wantPeak; k++) {
+    let idx = Math.round(((k + 0.5) * n) / Math.max(1, wantPeak));
+    while (idx < n - 1 && peakSet.has(idx)) idx += 1;
+    while (peakSet.has(idx)) idx -= 1;
+    peakSet.add(Math.max(0, Math.min(n - 1, idx)));
+  }
+  for (let i = 0; i < n && peakSet.size < wantPeak; i++) if (!peakSet.has(i)) peakSet.add(i);
+
+  const baseTotal = SIM_BASE_WEIGHT.reduce((a, x) => a + x[1], 0);
+  const baseOf = (i) => {
+    let t = (i * 37) % baseTotal;
+    for (const [name, w] of SIM_BASE_WEIGHT) {
+      if (t < w) return name;
+      t -= w;
+    }
+    return SIM_BASE_WEIGHT[0][0];
+  };
+
+  // 异常记录位置：按 30 条左右均匀铺开，覆盖全部 11 类
+  const anomalyCount = Math.max(11, Math.round(n * 0.08));
+  const anomalyAt = new Map();
+  for (let k = 0; k < anomalyCount; k++) {
+    const idx = Math.min(n - 1, Math.round(((k + 0.5) * n) / anomalyCount));
+    anomalyAt.set(idx, SIM_ANOMALIES[k % SIM_ANOMALIES.length].key);
+  }
+
+  const rows = [];
+  let pi = 0;
+  let ni = 0;
+  for (let i = 0; i < n; i++) {
+    const isPeak = peakSet.has(i);
+    const slot = isPeak ? peakSlots[pi++ % Math.max(1, peakSlots.length)] : normalSlots[ni++ % Math.max(1, normalSlots.length)];
+    if (!slot) continue;
+    const poolName = isPeak ? (act.peakPoolName || '巅峰奖池') : (act.poolName || '进阶奖池');
+    const tms = Math.min(endMs - 60000, startMs + Math.round((i / Math.max(1, n - 1)) * span) + Math.round(Math.random() * 1800000));
+    const d = new Date(tms);
+    const row = {
+      requestId: 'sim-' + batch + '-' + pad(i + 1),
+      period: String(act.period || ''),
+      pool: isPeak ? 'peak' : 'normal',
+      poolName,
+      prizeId: slot.name,
+      prize: slot.name,
+      option: slot.grade,
+      grade: slot.grade,
+      name: DEMO_NAMES[i % DEMO_NAMES.length] + (i >= DEMO_NAMES.length ? '·' + (i + 1) : ''),
+      base: baseOf(i),
+      phone: phoneOf(i),
+      gonghao: 'GH' + pad(i + 1),
+      amount: isPeak ? 20000 + Math.round((Math.random() * 20000) / 100) * 100 : 999 + Math.round(Math.random() * 2600),
+      timeText: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      timeMs: tms,
+      source: 'sim',
+      verdict: 'pass',
+      demo: batch,
+    };
+    const kind = anomalyAt.get(i);
+    if (kind === 'phone') row.phone = '1383000';
+    else if (kind === 'gonghao') row.gonghao = '';
+    else if (kind === 'base') row.base = '南京';
+    else if (kind === 'early') { row.timeMs = startMs - 2 * 86400000; row.timeText = '2026-01-01 10:00'; }
+    else if (kind === 'late') { row.timeMs = endMs + 86400000; row.timeText = '2027-02-01 10:00'; }
+    else if (kind === 'dup') row.phone = phoneOf(0);
+    else if (kind === 'low') row.amount = 800;
+    else if (kind === 'lowpeak') row.amount = row.pool === 'peak' ? 15000 : 800;
+    else if (kind === 'notime') { row.timeText = ''; row.timeMs = null; }
+    else if (kind === 'noname') row.name = '';
+    else if (kind === 'boundary') row.amount = isPeak ? 20000 : 999;
+    rows.push(row);
+  }
+  return rows;
+}
+
+function simPreviewRow(r, i) {
+  const poolText = r.pool === 'peak' ? '巅峰' : '进阶';
+  return {
+    i: i + 1,
+    requestId: r.requestId,
+    name: r.name,
+    gonghao: r.gonghao,
+    phone: r.phone,
+    base: r.base,
+    amount: r.amount,
+    time: r.timeText,
+    pool: poolText,
+    grade: r.grade || r.option || '',
+    prize: r.prize,
+    verdict: r.verdict,
+    note: r.auditNote || '',
+  };
+}
+
+function auditTableRows(period) {
+  const act = readActivity();
+  const base = auditOpts();
+  const opts = {
+    ...base,
+    start: (act && (act.start || act.startAt)) || base.start,
+    end: (act && (act.end || act.endAt)) || base.end,
+  };
+  const recs = periodRecords(period);
+  const seenPhone = new Map();
+  const seenPrize = new Map();
+  const rows = recs.map((r, i) => {
+    const a = auditOne(r, opts, seenPhone, seenPrize);
+    return [
+      String(r.period || period),
+      String(r.requestId || '#' + (i + 1)),
+      r.name || '',
+      r.gonghao || '',
+      r.phone || '',
+      r.base || '',
+      Number(r.amount) || 0,
+      r.timeText || r.time || '',
+      r.pool === 'peak' ? '巅峰' : '进阶',
+      r.grade || r.option || '',
+      r.prize || '',
+      ({ pass: '通过', review: '待核', reject: '驳回' })[a.verdict] || a.verdict,
+      a.text || '',
+    ];
+  });
+  return {
+    head: ['期数', '记录号', '姓名', '工号', '手机号', '基地', '金额', '抽奖时间', '奖池', '奖项', '奖品', '审核结论', '审核说明'],
+    rows,
+  };
+}
+
+function clearSimOf(period) {
+  const p = String(period || '');
+  if (!p) return 0;
+  let removed = 0;
+  try {
+    const lines = fs.readFileSync(REC_FILE, 'utf8').split('\n').filter(Boolean);
+    const out = [];
+    for (const l of lines) {
+      let r = null;
+      try { r = JSON.parse(l); } catch (e) { out.push(l); continue; }
+      const isDemoish = r && (r.source === 'sim' || r.source === 'demo' || r.demo);
+      if (isDemoish && String(r.period || '') === p) { removed++; continue; }
+      out.push(l);
+    }
+    fs.writeFileSync(REC_FILE, out.length ? out.join('\n') + '\n' : '');
+  } catch (e) { return 0; }
+  return removed;
+}
+
+function simRun(period, opts) {
+  const act = readActivity();
+  if (!act) return { ok: false, error: '还没有活动配置，请先建期' };
+  const p = String(period || act.period || '');
+  if (String(act.period) !== p) return { ok: false, error: `当前期是第 ${act.period} 期，不是第 ${p} 期` };
+  const people = Math.max(20, Math.min(2000, Math.round(Number(opts && opts.people) || 400)));
+  const plan = (opts && opts.plan && Array.isArray(opts.plan.items) && opts.plan.items.length)
+    ? opts.plan
+    : simPlanOf(act, people);
+
+  // 计划名额写回活动配置：成本表「数量」与采购口径都以这次确认为准
+  const stockMap = {};
+  for (const it of plan.items) stockMap[it.name] = Number(it.count) || 0;
+  const next = {
+    ...act,
+    peakPrizes: (act.peakPrizes || []).map((x) => ({ ...x, stock: stockMap[x.name] != null ? stockMap[x.name] : x.stock })),
+    prizes: (act.prizes || []).map((x) => ({ ...x, stock: stockMap[x.name] != null ? stockMap[x.name] : x.stock })),
+    simPlan: { people: plan.people, peakCount: plan.peakCount, normalCount: plan.normalCount, budget: plan.budget, at: new Date().toISOString() },
+  };
+  writeActivity(next);
+
+  clearSimOf(p);
+  try { fs.unlinkSync(settleFile(p)); } catch (e) {}
+
+  const batch = 'sim' + Date.now().toString(36);
+  const rows = makeSimRecords(next, plan, batch);
+  for (const r of rows) appendRecord(r);
+  try {
+    fs.writeFileSync(path.join(DATA_DIR, 'sim-batch.json'), JSON.stringify({ batch, period: p, people: plan.people, plan, at: new Date().toISOString() }));
+  } catch (e) {}
+
+  const aopts = { ...auditOpts(), start: next.start, end: next.end };
+  const seenPhone = new Map();
+  const seenPrize = new Map();
+  for (const r of rows) {
+    let a = { verdict: 'pass', text: '' };
+    try { a = auditOne(r, aopts, seenPhone, seenPrize); } catch (e) {}
+    r.verdict = a.verdict;
+    r.auditNote = a.text || '';
+  }
+  const sum = settlePeriod(p);
+  const tallyNote = {};
+  for (const r of rows) {
+    const k = String(r.auditNote || '').split('；')[0].split('：')[0].slice(0, 24);
+    tallyNote[k] = (tallyNote[k] || 0) + 1;
+  }
+  const topReasons = Object.entries(tallyNote).filter(([k]) => k && k !== '全部规则通过')
+    .sort((a, b) => b[1] - a[1]).slice(0, 12).map(([k, v]) => ({ reason: k, n: v }));
+
+  return {
+    ok: true,
+    period: p,
+    batch,
+    plan,
+    people: plan.people,
+    budget: plan.budget,
+    stats: {
+      total: sum.total,
+      pass: sum.pass,
+      review: sum.review,
+      reject: sum.reject,
+      amount: (sum.winners || []).reduce((a, x) => a + (Number(x.amount) || 0), 0),
+      peakCount: plan.peakCount,
+      normalCount: plan.normalCount,
+      budget: plan.budget,
+      realCost: (sum.winners || []).reduce((a, x) => {
+        const it = plan.items.find((y) => y.name === x.prize);
+        return a + (it ? it.price : 0);
+      }, 0),
+      topReasons,
+    },
+    preview: rows.map(simPreviewRow),
+    auditUrl: `/api/tables?period=${encodeURIComponent(p)}&type=audit&format=csv`,
+    claimUrl: `/api/tables?period=${encodeURIComponent(p)}&type=claim&format=csv`,
+  };
+}
+
+function simCommit(period) {
+  const act = readActivity();
+  const p = String(period || (act && act.period) || '');
+  if (!p) return { ok: false, error: '缺少期数' };
+  const sum = settlePeriod(p);
+  try {
+    markWorkflowStep(p, 'running', '抽奖记录已入池（模拟）');
+    markWorkflowStep(p, 'settled', '审核确认：成本表 / 采购表已生成');
+    markWorkflowStep(p, 'closed', '三表已导出');
+  } catch (e) {}
+  const t = tableRows(p);
+  const agentSync = syncAgentSnapshot(p);
+  return {
+    ok: true,
+    period: p,
+    stats: { total: sum.total, pass: sum.pass, review: sum.review, reject: sum.reject },
+    agentSync,
+    tables: {
+      purchase: { name: '采购表', rows: t.purchase.rows.length },
+      cost: { name: '成本表', rows: t.cost.rows.length },
+      claim: { name: '领取表', rows: t.claim.rows.length },
+    },
+    artifacts: [
+      { key: 'cost', name: '成本表', rows: t.cost.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=cost&format=csv` },
+      { key: 'purchase', name: '采购表', rows: t.purchase.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=purchase&format=csv` },
+      { key: 'claim', name: '领取表', rows: t.claim.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=claim&format=csv` },
+      { key: 'audit', name: '审核表', rows: t.audit ? t.audit.rows.length : 0, url: `/api/tables?period=${encodeURIComponent(p)}&type=audit&format=csv` },
+    ],
+  };
+}
+
 /* 配池守卫：档位齐全（巅峰 1-4 各≥1，进阶 1-4 各≥2）、有价有货、同池价格不倒挂 */
 function poolGuard(act) {
   const issues = [];
@@ -794,18 +1163,29 @@ function tableRows(period) {
   const claim = (sum.winners || []).map((w) => [
     p, w.name, w.base, w.phone, w.gonghao, poolText(w.pool), w.grade, w.prize, w.amount, w.timeText, '通过', w.note,
   ]);
+  const totalCost = poolList.reduce((a, x) => a + ((Number(x.price) || 0) * (Number(x.stock) || 0)), 0) || 1;
+  const spanText = (() => {
+    const a = String((sum.start || '')).slice(0, 10).replace(/-/g, '.');
+    const b = String((sum.end || '')).slice(0, 10).replace(/-/g, '.');
+    return a && b ? `${a} ~ ${b}` : '';
+  })();
   const cost = poolList.map((x) => {
     const qty = x.stock == null ? '' : Number(x.stock);
     const price = x.price == null ? '' : Number(x.price);
     const got = Number(issued[x.name] || 0);
-    const prob = x.prob == null ? '' : Number(x.prob) / 100;
+    const ratio = x.prob == null
+      ? (price === '' || qty === '' ? '' : ((price * qty) / totalCost) * 100)
+      : Number(x.prob);
+    const prob = ratio === '' ? '' : ratio.toFixed(1) + '%';
     return [
-      `${p} 期`, sum.start && sum.end ? `${sum.start} ~ ${sum.end}` : '', x.poolName, x.grade || '', x.name || '',
+      `${p} 期`, spanText, x.poolName, x.grade || '', x.name || '',
       price, qty, prob, price === '' || qty === '' ? '' : +(price * qty).toFixed(2), got, price === '' ? '' : +(price * got).toFixed(2),
     ];
   });
+  const audit = auditTableRows(p);
   return {
     sum,
+    audit,
     purchase: { head: ['期数', '奖池', '奖项', '奖品', '采购价', '数量', '小计'], rows: purch },
     claim: { head: ['期数', '姓名', '基地', '手机号', '工号', '奖池', '奖项等级', '奖品', '金额', '抽奖时间', '审核状态', '备注'], rows: claim },
     cost: { head: ['特权设置', '时间', '奖池', '奖项', '奖品', '采购价', '数量', '比例', '预期成本', '实际发放数量', '实际花费'], rows: cost },
@@ -1991,10 +2371,10 @@ const server = http.createServer(async (req, res) => {
     const type = String(url.searchParams.get('type') || 'purchase');
     const format = String(url.searchParams.get('format') || 'json');
     const t = tableRows(period);
-    const key = ['purchase', 'claim', 'cost'].includes(type) ? type : 'purchase';
+    const key = ['purchase', 'claim', 'cost', 'audit'].includes(type) ? type : 'purchase';
     const tb = t[key];
     if (format === 'csv') {
-      const name = { purchase: '采购表', claim: '领取表', cost: '成本表' }[key];
+      const name = { purchase: '采购表', claim: '领取表', cost: '成本表', audit: '审核表' }[key];
       const periodTag = String(period || t.sum.period || 'all').replace(/[^\w.\-]/g, '_') || 'all';
       const csv = csvOf(tb.head, tb.rows);
       res.writeHead(200, {
@@ -2158,6 +2538,26 @@ const server = http.createServer(async (req, res) => {
       const p = String((body && (body.period || body.config?.period)) || '');
       const sum = settlePeriod(p);
       send(res, sum.ok ? 200 : 400, sum);
+      return;
+    }
+
+    if (path === '/api/sim/plan' || path === '/sim/plan') {
+      const act = readActivity();
+      if (!act) { send(res, 200, { ok: false, error: '还没有活动配置，请先建期' }); return; }
+      const plan = simPlanOf(act, body.people || 400);
+      send(res, 200, { ok: true, period: String(act.period || ''), plan });
+      return;
+    }
+
+    if (path === '/api/sim/run' || path === '/sim/run') {
+      const r = simRun(body.period, body);
+      send(res, r.ok ? 200 : 400, r);
+      return;
+    }
+
+    if (path === '/api/sim/commit' || path === '/sim/commit') {
+      const r = simCommit(body.period);
+      send(res, r.ok ? 200 : 400, r);
       return;
     }
 

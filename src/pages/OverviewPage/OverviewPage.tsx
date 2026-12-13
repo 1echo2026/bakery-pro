@@ -476,6 +476,12 @@ export default function OverviewPage() {
   const [demoResult, setDemoResult] = useState<any>(null);
   const [demoJob, setDemoJob] = useState<any>(null);
   const [confirmAsk, setConfirmAsk] = useState<any>(null);
+  const [simPeople, setSimPeople] = useState(400);
+  const [simPlan, setSimPlan] = useState<any>(null);
+  const [simPrev, setSimPrev] = useState<any>(null);
+  const [simDone, setSimDone] = useState<any>(null);
+  const [simBusy, setSimBusy] = useState(false);
+  const [simStage, setSimStage] = useState<'check' | 'preview' | 'done'>('check');
   const demoLogRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = demoLogRef.current;
@@ -789,7 +795,67 @@ export default function OverviewPage() {
     setPeriodModal(true);
     setSuggest(null);
     setSuggestOffset(0);
+    setSimStage('check');
+    setSimPlan(null);
+    setSimDone(null);
+    loadSimPlan(simPeople);
     loadSuggest(cur ? String(Number(cur) + 1) : '', fmt(start), fmt(end), 0);
+  };
+
+  // 按成本表口径试算：参与人数 → 两池名额 → 每件奖品数量
+  const loadSimPlan = (people?: number) => {
+    const n = Number(people == null ? simPeople : people) || 400;
+    fetch('/api/sim/plan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ people: n }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j && j.ok) setSimPlan(j.plan);
+      })
+      .catch(() => {});
+  };
+
+  // 跑 400 条模拟抽奖记录 → 审核 → 拿审核表预览
+  const runSim = (p: string) => {
+    setSimBusy(true);
+    setSimStage('preview');
+    setSimPrev({ loading: true, period: p });
+    fetch('/api/sim/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period: p, people: Number(simPeople) || 400, plan: simPlan || undefined }),
+    })
+      .then((r) => (r.ok ? r.json() : { ok: false, error: '跑数失败' }))
+      .then((j) => {
+        setSimPrev(j && j.ok ? j : { error: (j && j.error) || '跑数失败', period: p });
+      })
+      .catch(() => setSimPrev({ error: '网络不通，去阿里云版操作', period: p }))
+      .finally(() => setSimBusy(false));
+  };
+
+  // 确认审核结果 → 生成成本表与采购表
+  const commitSim = () => {
+    const p = String((simPrev && simPrev.period) || (wfData && wfData.period) || '');
+    if (!p) return;
+    setSimBusy(true);
+    fetch('/api/sim/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ period: p }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j && j.ok) {
+          setSimDone(j);
+          setSimStage('done');
+          setWfTick((n) => n + 1);
+          setSettleTick((n) => n + 1);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setSimBusy(false));
   };
 
   const loadSuggest = (period: string, start: string, end: string, offset: number) => {
@@ -866,6 +932,8 @@ export default function OverviewPage() {
           if (j.state) setWfData(j.state);
           setWfTick((n) => n + 1);
           setSettleTick((n) => n + 1);
+          // 建期完成后立刻按确认的名额跑 400 条抽奖记录，再弹审核表预览
+          runSim(p);
         }
       })
       .catch(() => {})
@@ -1684,6 +1752,133 @@ export default function OverviewPage() {
                   <div className="stat-foot">
                     合计 {stats.total.people} 人 / {stats.total.records} 人次 · 累计 ¥{Number(stats.total.amount).toLocaleString('zh-CN')} · 巅峰解锁率 {stats.total.peakUnlockRate}%
                   </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* 审核表预览 → 确认出表 */}
+            {simPrev ? (
+              <div className="sim-mask">
+                <div className="sim-card">
+                  <header>
+                    <b>
+                      {simStage === 'done'
+                        ? `第 ${(simDone && simDone.period) || simPrev.period} 期已出表`
+                        : `第 ${simPrev.period || ''} 期 · 审核工具导出预览`}
+                    </b>
+                    <span className="sp"></span>
+                    <button className="sim-x" onClick={() => { setSimPrev(null); setSimDone(null); setSimStage('check'); }}>
+                      ×
+                    </button>
+                  </header>
+
+                  {simPrev.loading ? (
+                    <div className="sim-loading">正在生成 {simPeople} 条抽奖记录并按真实规则审核…</div>
+                  ) : simPrev.error ? (
+                    <div className="sim-loading err">✕ {simPrev.error}</div>
+                  ) : simStage === 'done' && simDone ? (
+                    <div className="sim-done">
+                      <div className="sim-kpis">
+                        <div className="sk"><b>{simDone.stats.total}</b><span>写入记录</span></div>
+                        <div className="sk"><b>{simDone.stats.pass}</b><span>通过</span></div>
+                        <div className="sk"><b>{simDone.stats.review}</b><span>待核</span></div>
+                        <div className="sk"><b>{simDone.stats.reject}</b><span>驳回</span></div>
+                      </div>
+                      <p className="sim-hint">审核已确认，成本表与采购表按确认的名额生成，点开即下载：</p>
+                      <div className="sim-arts">
+                        {(simDone.artifacts || []).map((a: any) => (
+                          <a className="sa" key={a.key} href={a.url} target="_blank" rel="noreferrer" download>
+                            <b>{a.name}</b>
+                            <small>{a.rows} 行</small>
+                            <span>下载 ↓</span>
+                          </a>
+                        ))}
+                      </div>
+                      <div className="sim-foot">
+                        <span className="sp"></span>
+                        <button className="btn primary" onClick={() => { setSimPrev(null); setSimDone(null); setSimStage('check'); }}>
+                          关闭
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="sim-kpis">
+                        <div className="sk"><b>{simPrev.stats && simPrev.stats.total}</b><span>抽奖记录</span></div>
+                        <div className="sk pass"><b>{simPrev.stats && simPrev.stats.pass}</b><span>通过</span></div>
+                        <div className="sk review"><b>{simPrev.stats && simPrev.stats.review}</b><span>待核</span></div>
+                        <div className="sk reject"><b>{simPrev.stats && simPrev.stats.reject}</b><span>驳回</span></div>
+                        <div className="sk"><b>¥{Number((simPrev.stats && simPrev.stats.budget) || 0).toLocaleString('zh-CN')}</b><span>计划预算</span></div>
+                        <div className="sk"><b>¥{Number((simPrev.stats && simPrev.stats.realCost) || 0).toLocaleString('zh-CN')}</b><span>通过口径实花</span></div>
+                      </div>
+                      {simPrev.stats && simPrev.stats.topReasons && simPrev.stats.topReasons.length ? (
+                        <div className="sim-reasons">
+                          <em>异常覆盖</em>
+                          {simPrev.stats.topReasons.map((x: any) => (
+                            <span key={x.reason}>
+                              {x.reason} <b>{x.n}</b>
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      <div className="sim-table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th>姓名</th>
+                              <th>工号</th>
+                              <th>手机号</th>
+                              <th>基地</th>
+                              <th>金额</th>
+                              <th>抽奖时间</th>
+                              <th>奖池</th>
+                              <th>奖项</th>
+                              <th>奖品</th>
+                              <th>审核结论</th>
+                              <th>说明</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(simPrev.preview || []).map((r: any) => (
+                              <tr key={r.requestId} className={`v-${r.verdict}`}>
+                                <td>{r.i}</td>
+                                <td>{r.name || <i className="miss">空</i>}</td>
+                                <td>{r.gonghao || <i className="miss">空</i>}</td>
+                                <td>{r.phone}</td>
+                                <td>{r.base}</td>
+                                <td>{Number(r.amount).toLocaleString('zh-CN')}</td>
+                                <td>{r.time || <i className="miss">空</i>}</td>
+                                <td>{r.pool}</td>
+                                <td>{r.grade}</td>
+                                <td>{r.prize}</td>
+                                <td>
+                                  <span className={`sim-v ${r.verdict}`}>
+                                    {r.verdict === 'pass' ? '通过' : r.verdict === 'review' ? '待核' : '驳回'}
+                                  </span>
+                                </td>
+                                <td className="note">{r.note}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="sim-foot">
+                        <span className="sim-tip">
+                          {simPrev.stats && simPrev.stats.peakCount} 人进巅峰 / {simPrev.stats && simPrev.stats.normalCount} 人进进阶 · 确认后生成成本表与采购表
+                        </span>
+                        <a className="btn" href={simPrev.auditUrl} target="_blank" rel="noreferrer" download>
+                          下载审核表 CSV
+                        </a>
+                        <button className="btn" onClick={() => { setSimPrev(null); setSimStage('check'); }}>
+                          返回改选品
+                        </button>
+                        <button className="btn primary" onClick={commitSim} disabled={simBusy}>
+                          {simBusy ? '生成中…' : '确认 · 生成成本表与采购表'}
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
             ) : null}
@@ -2907,6 +3102,55 @@ export default function OverviewPage() {
             ),
           )}
         </div>
+        <div className="sim-plan">
+          <div className="sp-head">
+            <b>按成本表比例排名额</b>
+            <label className="sp-people">
+              预测参与人数
+              <input
+                className="field"
+                inputMode="numeric"
+                value={simPeople}
+                onChange={(e) => setSimPeople(Number(e.target.value.replace(/[^\d]/g, '')) || 0)}
+                onBlur={() => loadSimPlan()}
+              />
+              人
+            </label>
+            <button className="btn sp-refresh" onClick={() => loadSimPlan()} type="button">
+              ↻ 重算
+            </button>
+          </div>
+          {simPlan ? (
+            <>
+              <div className="sp-kpis">
+                <span className="spk peak">
+                  巅峰 <b>{simPlan.peakCount}</b> 人 · {simPlan.peakRatio}%
+                </span>
+                <span className="spk normal">
+                  进阶 <b>{simPlan.normalCount}</b> 人 · {simPlan.normalRatio}%
+                </span>
+                <span className="spk">
+                  预算 <b>¥{Number(simPlan.budget).toLocaleString('zh-CN')}</b>
+                </span>
+                <span className="spk">
+                  人均 <b>¥{simPlan.avgCost}</b>
+                </span>
+              </div>
+              <div className="sp-items">
+                {simPlan.items.map((it: any) => (
+                  <div className={`sp-item ${it.pool}`} key={it.name}>
+                    <em>{it.grade}</em>
+                    <span>{it.name}</span>
+                    <b>{it.count} 件</b>
+                    <small>¥{Number(it.cost).toLocaleString('zh-CN')}</small>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className="sp-tip">正在按成本表比例试算名额…</p>
+          )}
+        </div>
         <div className="modal-actions">
           <button className="btn pe-shuffle" onClick={shuffleSuggest} disabled={suggestBusy}>
             {suggestBusy ? '重选中…' : '↻ 换一批'}
@@ -2920,7 +3164,7 @@ export default function OverviewPage() {
             disabled={periodBusy}
             onClick={startNewPeriod}
           >
-            {periodBusy ? '创建中…' : `开始第 ${newPeriod.period || '?'} 期`}
+            {periodBusy ? '建期并跑数中…' : `确认选品 · 开始第 ${newPeriod.period || '?'} 期`}
           </button>
         </div>
       </div>
@@ -3055,7 +3299,7 @@ function BasePie({ data, total, accent, active, onPick }: any) {
 }
 
 /* —— 奖品查询系统（RAG：字段精确 + 字符向量召回）—— */
-const SEARCH_TIPS = ['护手霜', '第 100 期', '张歆晨', 'DEMO21', '合肥', '13830000020'];
+const SEARCH_TIPS = ['护手霜', '第 100 期', 'DEMO21', '合肥', '13830000020'];
 const VERDICT_LABEL: Record<string, string> = { pass: '通过', review: '待核', reject: '驳回' };
 
 function PrizeSearch() {
@@ -3113,7 +3357,7 @@ function PrizeSearch() {
         <input
           className="ps-input"
           value={q}
-          placeholder="试试：护手霜 / 第 100 期 / 张歆晨 / DEMO21 / 13830000020"
+          placeholder="试试：护手霜 / 第 100 期 / DEMO21 / 合肥 / 13830000020"
           onChange={(e) => setQ(e.target.value)}
           onFocus={() => q && setOpen(true)}
         />
