@@ -571,7 +571,21 @@ export default function OverviewPage() {
     if (!p) return <div className="pe-card pe-empty" key={grade + idx}>待补</div>;
     return (
       <div className="pe-card" key={grade + idx}>
-        {p.img ? <img src={p.img} alt={p.name} loading="lazy" /> : <span className="pe-noimg">无图</span>}
+        {p.img ? (
+          <img
+            src={p.img}
+            alt={p.name}
+            loading="lazy"
+            onError={(e) => {
+              const img = e.currentTarget;
+              img.style.display = 'none';
+              const card = img.closest('.pe-card');
+              if (card) card.classList.add('noimg');
+            }}
+          />
+        ) : (
+          <span className="pe-noimg">无图</span>
+        )}
         <button
           className="pe-refresh"
           title={`换一件 ${grade}`}
