@@ -74,6 +74,9 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
 .thumb.ph{background:linear-gradient(135deg,#FDF6EE,#F7EADF);position:relative}
 .thumb.ph::before{content:attr(data-cat);font-size:19px;line-height:1;color:#C69168;letter-spacing:3px;font-weight:600}
 .ph-ico{width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#FDF6EE,#F7EADF)}
+
+.lnk{display:inline-block;margin:2px 0 6px;font-size:12px;color:#C69168;text-decoration:none;border-bottom:1px dashed #E6C9AF}
+.lnk:hover{color:#8A5A34}
 .ph-ico::before{content:attr(data-cat);font-size:19px;line-height:1;color:#C69168;letter-spacing:3px;font-weight:600}
 .body{padding:10px 12px 6px;flex:1}
 .nm{font-size:13.5px;font-weight:600;line-height:1.4;min-height:38px}
@@ -157,7 +160,7 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
   <div class="page-head">
     <div>
       <h1>原料货架 · <em>选品库</em></h1>
-      <div class="sub" id="sub">90–93 期真实选品，按档位锚点价匹配，点一下归入本期配方</div>
+      <div class="sub" id="sub">90–93 期历史选品全量库（308 件），按档位锚点价匹配，点一下归入本期配方</div>
     </div>
   </div>
 
@@ -451,8 +454,9 @@ function renderGrid(){
   else list.sort((a,b) => (b.price||0)-(a.price||0));
 
   function thumbOf(it){
-    if (it.img) return `<img src="${it.img}" alt="${it.name}" loading="lazy" onerror="this.style.display='none';this.parentNode.classList.add('ph');this.parentNode.setAttribute('data-cat',catOf('${(it.name||'').replace(/'/g,'')}'));">`;
-    return `<span class="ph-ico" data-cat="${catOf(it.name||'')}"></span>`;
+    const c = it.cat || catOf(it.name || '');
+    if (it.img) return `<img src="${it.img}" alt="${it.name}" loading="lazy" onerror="this.style.display='none';this.parentNode.classList.add('ph');this.parentNode.setAttribute('data-cat','${c}');">`;
+    return `<span class="ph-ico" data-cat="${c}"></span>`;
   }
 
   const grid = $('grid');
@@ -466,11 +470,12 @@ function renderGrid(){
       <div class="body">
         <div class="nm">${it.name}</div>
         <div class="meta">
-          <span class="tag">${it.period}</span>
-          <span class="tag o">${it.grade || it.pool}</span>
+          <span class="tag">${it.cat || '好物'}</span>
+          <span class="tag o">${it.grade || it.tier || it.pool || '-'}</span>
           ${gapTag}
         </div>
         <div class="price">${money(it.price)}<small>锚点 ${anchor ? anchorLabel(activeTier) : (it.grade ? anchorLabel(it.grade) : '-')}</small></div>
+        ${it.url ? `<a class="lnk" href="${it.url}" target="_blank" rel="noopener">看淘宝链接 ↗</a>` : ''}
       </div>
       <button class="btn btn-sm ${t?'':'btn-primary'}" onclick="toggle(${it.id},'${activeTier}')">${t?'已入 '+t+' ✕':'加入'}</button>
     </div>`;
