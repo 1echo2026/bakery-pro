@@ -1881,8 +1881,14 @@ export default function OverviewPage() {
                         <span className="sim-tip">
                           {simPrev.stats && simPrev.stats.peakCount} 人进巅峰 / {simPrev.stats && simPrev.stats.normalCount} 人进进阶 · 确认后生成成本表与采购表
                         </span>
-                        <a className="btn" href={simPrev.auditUrl} target="_blank" rel="noreferrer" download>
-                          下载审核表 CSV
+                        <a
+                          className="btn"
+                          href={`/api/export/audit?period=${encodeURIComponent(simPrev.period || '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          download
+                        >
+                          导出审核结果.xlsx（5 子表）
                         </a>
                         <button className="btn" onClick={() => { setSimPrev(null); setSimStage('check'); }}>
                           返回改选品

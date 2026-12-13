@@ -13,6 +13,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 
 const CFG_FILE = process.env.ENV_FILE || '/etc/chongfen/env';
 const PORT = Number(process.env.PORT || 8787);
@@ -871,10 +872,12 @@ function simPreviewRow(r, i) {
 function auditTableRows(period) {
   const act = readActivity();
   const base = auditOpts();
+  // 用该期快照里的活动窗口审核，避免建了下一期之后历史期集体判成「早于开始日」
+  const snap = readSettle(period);
   const opts = {
     ...base,
-    start: (act && (act.start || act.startAt)) || base.start,
-    end: (act && (act.end || act.endAt)) || base.end,
+    start: (snap && snap.start) || (act && (act.start || act.startAt)) || base.start,
+    end: (snap && snap.end) || (act && (act.end || act.endAt)) || base.end,
   };
   const recs = periodRecords(period);
   const seenPhone = new Map();
@@ -920,6 +923,100 @@ function clearSimOf(period) {
     fs.writeFileSync(REC_FILE, out.length ? out.join('\n') + '\n' : '');
   } catch (e) { return 0; }
   return removed;
+}
+
+/* ===== 五子表导出（对齐 raffle-audit 的「中奖名单审核结果.xlsx」）===== */
+const TALK_MAP = [
+  [/手机号格式/, '您填写的出单手机号格式不对（不是 11 位手机号），麻烦核对后把正确号码发我，我这边帮您重新核对发奖。'],
+  [/缺少必填信息/, '您的这条抽奖记录有几项必填信息空着（姓名/基地/工号/手机号），麻烦补齐后回我一句，我重新审核给您安排奖品。'],
+  [/基地不在名单/, '您填的基地不在本期参与名单里，麻烦确认一下是哪个基地（郑州/武汉/成都/西安/北京/新乡/合肥），我这边同步更正。'],
+  [/早于活动开始日|晚于活动结束日/, '您这一单的时间不在本期活动区间内，按规则本期不参与抽奖；下期活动开始我会第一时间发群里，记得来抽。'],
+  [/同一手机号本期已中奖/, '系统显示这个手机号本期已经中过奖啦，一个手机号限抽 1 次，这次的记录就先不重复发了哈。'],
+  [/谢谢参与/, '这次抽到的是谢谢参与，别急，下期活动接着来，中奖概率是累积的。'],
+  [/要求 \d+ 元/, '您这单金额还没达到对应奖池门槛，等累计金额够了随时可以再来抽一次。'],
+  [/缺少中奖时间/, '这条记录没抓到抽奖时间，麻烦把抽奖截图发我一下，我按截图时间给您补录。'],
+];
+function talkOf(note) {
+  const t = String(note || '');
+  for (const [re, txt] of TALK_MAP) if (re.test(t)) return txt;
+  return '这条记录需要再核对一下，麻烦把抽奖截图和出单手机号发我，我这边核实后马上处理。';
+}
+
+function exportPayload(p) {
+  const act = readActivity();
+  const sum = readSettle(p) || settlePeriod(p);
+  const t = tableRows(p);
+  const winners = (sum.winners || []).map((x) => ({
+    period: p, base: x.base, name: x.name, gonghao: x.gonghao, phone: x.phone,
+    pool: x.pool === 'peak' ? '巅峰' : '进阶', grade: x.grade, prize: x.prize,
+    amount: Number(x.amount) || 0, time: x.timeText,
+  }));
+  // 待核 + 驳回：按记录顺序取真实原因
+  const at = auditTableRows(p);
+  const abnRows = at.rows
+    .filter((r) => r[11] !== '通过')
+    .map((r, i) => [i + 1, r[0], r[2], r[4], r[5], r[6], r[11], r[12], talkOf(r[12])]);
+
+  const passByBase = sum.byBase || {};
+  const reasons = {};
+  at.rows.forEach((r) => {
+    if (r[11] === '通过') return;
+    const k = String(r[12] || '').split('；')[0].split('：')[0].slice(0, 26);
+    reasons[k] = (reasons[k] || 0) + 1;
+  });
+  const totAmount = winners.reduce((a, x) => a + x.amount, 0);
+  const costRows = t.cost.rows;
+  const budget = costRows.reduce((a, r) => a + (Number(r[8]) || 0), 0);
+  const realCost = costRows.reduce((a, r) => a + (Number(r[10]) || 0), 0);
+
+  const orders = winners.map((x, i) => [i + 1, x.gonghao, x.name, x.base, x.phone, 1, x.amount, x.pool, x.prize]);
+
+  return {
+    period: p,
+    winners,
+    cost: { head: t.cost.head, rows: costRows },
+    summary: {
+      totals: [
+        ['活动周期', `${String(sum.start || '').slice(0, 10)} ~ ${String(sum.end || '').slice(0, 10)}`],
+        ['抽奖记录总数', sum.total],
+        ['通过（进入中奖名单）', sum.pass],
+        ['待核', sum.review],
+        ['驳回', sum.reject],
+        ['中奖金额合计', totAmount],
+        ['计划采购预算', +budget.toFixed(2)],
+        ['实际花费（按通过发放）', +realCost.toFixed(2)],
+        ['中奖率', sum.total ? ((sum.pass / sum.total) * 100).toFixed(1) + '%' : '-'],
+      ],
+      pools: [
+        [`巅峰奖池（门槛 ${(act && act.peakAmount) || 20000} 元）`, `通过 ${winners.filter((x) => x.pool === '巅峰').length} 人 · 金额 ${winners.filter((x) => x.pool === '巅峰').reduce((a, x) => a + x.amount, 0)}`],
+        [`进阶奖池（门槛 ${(act && act.minAmount) || 999} 元）`, `通过 ${winners.filter((x) => x.pool === '进阶').length} 人 · 金额 ${winners.filter((x) => x.pool === '进阶').reduce((a, x) => a + x.amount, 0)}`],
+      ],
+      bases: Object.entries(passByBase).map(([k, v]) => [k, `${v} 人`]),
+      reasons: Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, `${v} 条`]),
+    },
+    abnormal: abnRows,
+    orders,
+  };
+}
+
+function exportAuditXlsx(p) {
+  const payload = exportPayload(p);
+  const tmpIn = path.join('/tmp', `audit-${p}-${Date.now()}.json`);
+  const file = `第${p}期中奖名单审核结果.xlsx`;
+  const tmpOut = path.join('/tmp', `audit-${p}-${Date.now()}.xlsx`);
+  try {
+    fs.writeFileSync(tmpIn, JSON.stringify(payload), 'utf8');
+    const r = spawnSync('python3', ['/opt/chongfen/export_audit.py', tmpIn, tmpOut], { encoding: 'utf8' });
+    if (r.status !== 0 || !fs.existsSync(tmpOut)) {
+      return { ok: false, error: `生成失败：${(r.stderr || '').slice(-300)}` };
+    }
+    return { ok: true, file, buf: fs.readFileSync(tmpOut), name: file };
+  } catch (e) {
+    return { ok: false, error: '生成失败：' + e.message };
+  } finally {
+    try { fs.unlinkSync(tmpIn); } catch (e) {}
+    try { fs.unlinkSync(tmpOut); } catch (e) {}
+  }
 }
 
 function simRun(period, opts) {
@@ -1025,7 +1122,7 @@ function simCommit(period) {
       { key: 'cost', name: '成本表', rows: t.cost.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=cost&format=csv` },
       { key: 'purchase', name: '采购表', rows: t.purchase.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=purchase&format=csv` },
       { key: 'claim', name: '领取表', rows: t.claim.rows.length, url: `/api/tables?period=${encodeURIComponent(p)}&type=claim&format=csv` },
-      { key: 'audit', name: '审核表', rows: t.audit ? t.audit.rows.length : 0, url: `/api/tables?period=${encodeURIComponent(p)}&type=audit&format=csv` },
+      { key: 'audit', name: '审核结果（5 子表）', rows: t.audit ? t.audit.rows.length : 0, url: `/api/export/audit?period=${encodeURIComponent(p)}` },
     ],
   };
 }
@@ -2363,6 +2460,23 @@ const server = http.createServer(async (req, res) => {
       error: job.error,
       elapsed: Date.now() - job.at,
     });
+    return;
+  }
+
+  if (req.method === 'GET' && (path === '/api/export/audit' || path === '/export/audit')) {
+    const period = url.searchParams.get('period') || '';
+    const act = readActivity();
+    const p = String(period || (act && act.period) || '');
+    if (!p) { send(res, 400, { ok: false, error: '缺少期数' }); return; }
+    const r = exportAuditXlsx(p);
+    if (!r.ok) { send(res, 500, { ok: false, error: r.error }); return; }
+    res.writeHead(200, {
+      ...CORS,
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(r.name)}`,
+      'Content-Length': r.buf.length,
+    });
+    res.end(r.buf);
     return;
   }
 
