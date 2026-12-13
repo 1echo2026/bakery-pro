@@ -3115,11 +3115,11 @@
 .bakery-app .demo-bar i.bar-done { background: linear-gradient(90deg, #98c091, #1c7231); }
 .bakery-app .demo-stage { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; font-size: 11.5px; color: #8a6f5c; }
 .bakery-app .demo-stage b { color: #6b4a2f; font-variant-numeric: tabular-nums; }
-.bakery-app .demo-log { margin: 0 16px; padding: 9px 11px; height: 168px; overflow: auto; background: #2f2620; border-radius: 10px; display: flex; flex-direction: column; gap: 3px; }
+.bakery-app .demo-log { margin: 0 16px; padding: 10px 12px; height: 168px; overflow: auto; background: #fbf4ec; border: 1px solid #f0e0d1; border-radius: 10px; display: flex; flex-direction: column; gap: 3px; scrollbar-width: thin; scrollbar-color: #d9b79a transparent; }
 .bakery-app .demo-log-row { display: flex; gap: 8px; font-size: 11px; line-height: 1.55; }
-.bakery-app .demo-log-row .dl-t { flex: none; width: 44px; color: #8e7a67; font-variant-numeric: tabular-nums; }
-.bakery-app .demo-log-row .dl-x { color: #eadfd3; }
-.bakery-app .demo-log-row.live .dl-x { color: #c9a184; }
+.bakery-app .demo-log-row .dl-t { flex: none; width: 44px; color: #b3927a; font-variant-numeric: tabular-nums; }
+.bakery-app .demo-log-row .dl-x { color: #6b4a2f; }
+.bakery-app .demo-log-row.live .dl-x { color: #b0663c; }
 .bakery-app .demo-final { padding: 12px 16px 16px; }
 .bakery-app .demo-kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
 .bakery-app .dk { background: #fdf7f2; border: 1px solid #f0e5db; border-radius: 9px; padding: 7px 8px; display: flex; flex-direction: column; gap: 1px; }
@@ -3201,3 +3201,28 @@
 .bakery-app .agent-table td { padding: 5px 8px; border-bottom: 1px solid #f8f0e8; color: #5a4535; }
 .bakery-app .agent-table tr:last-child td { border-bottom: none; }
 .bakery-app .agent-pre { margin: 0; background: #2f2620; color: #eadfd3; border-radius: 8px; padding: 9px 11px; font-size: 11.5px; line-height: 1.65; overflow-x: auto; white-space: pre-wrap; }
+
+/* 面包风确认弹窗（替代浏览器原生 confirm） */
+.bakery-app .confirm-mask { position: fixed; inset: 0; z-index: 96; background: rgba(48, 33, 20, .3); display: flex; align-items: center; justify-content: center; animation: cfFade .16s ease-out; }
+@keyframes cfFade { from { opacity: 0; } to { opacity: 1; } }
+.bakery-app .confirm-card { width: 396px; max-width: 92vw; background: #fffdfa; border: 1px solid #f2e5d8; border-radius: 16px; padding: 18px 20px 16px; box-shadow: 0 22px 54px rgba(70, 46, 26, .22); animation: cfIn .18s ease-out; }
+@keyframes cfIn { from { transform: translateY(8px) scale(.985); opacity: .6; } to { transform: none; opacity: 1; } }
+.bakery-app .confirm-head { display: flex; gap: 11px; align-items: flex-start; }
+.bakery-app .confirm-avatar { width: 42px; height: 42px; border-radius: 50%; background: #fdf1e3; border: 1px solid #f3e2d0; flex: none; }
+.bakery-app .confirm-txt b { display: block; font-size: 14.5px; color: #5a3f2a; line-height: 1.45; }
+.bakery-app .confirm-txt p { margin: 4px 0 0; font-size: 11.8px; color: #8a6f5c; line-height: 1.6; }
+.bakery-app .confirm-list { list-style: none; margin: 12px 0 0; padding: 10px 12px; background: #fdf7f1; border: 1px solid #f4e7db; border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
+.bakery-app .confirm-list li { display: flex; align-items: center; gap: 7px; font-size: 11.8px; color: #7a5f4a; }
+.bakery-app .cf-dot { width: 5px; height: 5px; border-radius: 50%; background: #d9a77c; flex: none; }
+.bakery-app .confirm-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+.bakery-app .confirm-acts .btn { min-width: 78px; }
+
+/* 全站滚动条统一为棕色系 */
+.bakery-app { scrollbar-width: thin; scrollbar-color: #d9b79a #f6ece2; }
+.bakery-app * { scrollbar-width: thin; scrollbar-color: #d9b79a #f7ede2; }
+.bakery-app *::-webkit-scrollbar { width: 8px; height: 8px; }
+.bakery-app *::-webkit-scrollbar-track { background: #f9f1e8; border-radius: 6px; }
+.bakery-app *::-webkit-scrollbar-thumb { background: #d9b79a; border-radius: 6px; border: 2px solid #f9f1e8; }
+.bakery-app *::-webkit-scrollbar-thumb:hover { background: #c79c78; }
+.bakery-app .demo-log::-webkit-scrollbar-track { background: #fbf4ec; }
+.bakery-app .demo-log::-webkit-scrollbar-thumb { background: #ddbea2; border: 2px solid #fbf4ec; }

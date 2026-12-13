@@ -475,6 +475,7 @@ export default function OverviewPage() {
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoResult, setDemoResult] = useState<any>(null);
   const [demoJob, setDemoJob] = useState<any>(null);
+  const [confirmAsk, setConfirmAsk] = useState<any>(null);
   const demoLogRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = demoLogRef.current;
@@ -732,7 +733,16 @@ export default function OverviewPage() {
   const restartThisPeriod = () => {
     const p = String((wfData && wfData.period) || wheelPeriod || '');
     if (!p) return;
-    if (!window.confirm(`确定把第 ${p} 期清空重来？\n本期记录、结算快照、8 节点进度都会归零，飞书表里本期行也会删除。奖池配置保留。`)) return;
+    setConfirmAsk({
+      title: `把第 ${p} 期清空重来？`,
+      desc: '这一步会把本期所有痕迹抹掉，只保留奖池配置：',
+      items: ['本地 60 条抽奖记录清零', '结算快照与三张表重新生成', '8 个节点进度归零', '飞书表里本期记录一并删除'],
+      ok: '确定重来',
+      onOk: () => runRestart(p),
+    });
+  };
+
+  const runRestart = (p: string) => {
     setDemoBusy(true);
     setDemoResult(null);
     fetch('/api/period/restart', {
@@ -1673,6 +1683,44 @@ export default function OverviewPage() {
                   ) : null}
                   <div className="stat-foot">
                     合计 {stats.total.people} 人 / {stats.total.records} 人次 · 累计 ¥{Number(stats.total.amount).toLocaleString('zh-CN')} · 巅峰解锁率 {stats.total.peakUnlockRate}%
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* 面包工作台确认弹窗 */}
+            {confirmAsk ? (
+              <div className="confirm-mask" onClick={() => setConfirmAsk(null)}>
+                <div className="confirm-card" onClick={(e) => e.stopPropagation()}>
+                  <div className="confirm-head">
+                    <img src={avatarImg} alt="面包" className="confirm-avatar" />
+                    <div className="confirm-txt">
+                      <b>{confirmAsk.title}</b>
+                      <p>{confirmAsk.desc}</p>
+                    </div>
+                  </div>
+                  <ul className="confirm-list">
+                    {(confirmAsk.items || []).map((x: string) => (
+                      <li key={x}>
+                        <span className="cf-dot"></span>
+                        {x}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="confirm-acts">
+                    <button className="btn" onClick={() => setConfirmAsk(null)}>
+                      先不
+                    </button>
+                    <button
+                      className="btn primary"
+                      onClick={() => {
+                        const fn = confirmAsk.onOk;
+                        setConfirmAsk(null);
+                        if (fn) fn();
+                      }}
+                    >
+                      {confirmAsk.ok || '确定'}
+                    </button>
                   </div>
                 </div>
               </div>
