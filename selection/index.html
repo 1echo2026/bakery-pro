@@ -71,6 +71,10 @@ input:focus,select:focus{outline:none;border-color:var(--accent-2);box-shadow:0 
 .item.picked{border-color:var(--green);box-shadow:0 0 0 2px rgba(92,138,60,.14)}
 .thumb{height:132px;background:#FFFCFA;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line)}
 .thumb img{max-width:100%;max-height:132px;object-fit:contain}
+.thumb.ph{background:linear-gradient(135deg,#FDF6EE,#F7EADF);position:relative}
+.thumb.ph::before{content:attr(data-cat);font-size:19px;line-height:1;color:#C69168;letter-spacing:3px;font-weight:600}
+.ph-ico{width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#FDF6EE,#F7EADF)}
+.ph-ico::before{content:attr(data-cat);font-size:19px;line-height:1;color:#C69168;letter-spacing:3px;font-weight:600}
 .body{padding:10px 12px 6px;flex:1}
 .nm{font-size:13.5px;font-weight:600;line-height:1.4;min-height:38px}
 .meta{display:flex;gap:6px;flex-wrap:wrap;margin:7px 0 5px}
@@ -272,6 +276,24 @@ function applyAnchorSet(key){
   ANCHOR = Object.assign({}, PQ().ANCHORS[key]);
   const el = $('anchorSet'); if(el) el.value = key;
 }
+const CAT_RULES = [
+  [/火锅|电锅|砂锅|锅/, '锅具'], [/煮茶|茶壶/, '茶具'], [/暖气|取暖/, '取暖'],
+  [/火鸡面|面/, '速食'], [/棉花糖/, '甜食'], [/水壶|热水/, '水壶'],
+  [/按摩|颈椎|筋膜/, '按摩仪'], [/盲盒|玩偶|毛绒|摆件/, '玩偶'],
+  [/护手霜|护肤|面膜/, '护肤'], [/收纳|储物/, '收纳'],
+  [/蘸料|餐具|碟|叉/, '餐具'], [/辣条|零食|礼包|燕麦/, '零食'],
+  [/耳机|音箱|蓝牙/, '耳机'], [/吹风机/, '吹风'], [/手环|手表/, '穿戴'],
+  [/洗衣机/, '洗护'], [/吸尘器|吸拖/, '清洁'], [/挂烫机|熨/, '衣物'],
+  [/空气炸锅|电饼铛|电饭煲|料理/, '小厨电'], [/台灯|照明/, '照明'],
+  [/泡脚/, '足浴'], [/牙刷|电动牙刷/, '个护'], [/笔筒|文具/, '文具'],
+  [/围巾|毯|袜/, '织品'], [/伞|帽子/, '户外'], [/电饼铛/, '小厨电'],
+];
+function catOf(name){
+  const t = String(name || '');
+  for (const [re, c] of CAT_RULES) if (re.test(t)) return c;
+  return '好物';
+}
+
 function pickedTier(id){
   for(const t of Object.keys(plan.picks)) if(plan.picks[t].includes(id)) return t;
   return null;
@@ -428,6 +450,11 @@ function renderGrid(){
   if(anchor) list.sort((a,b) => Math.abs((a.price||0)-anchor) - Math.abs((b.price||0)-anchor));
   else list.sort((a,b) => (b.price||0)-(a.price||0));
 
+  function thumbOf(it){
+    if (it.img) return `<img src="${it.img}" alt="${it.name}" loading="lazy" onerror="this.style.display='none';this.parentNode.classList.add('ph');this.parentNode.setAttribute('data-cat',catOf('${(it.name||'').replace(/'/g,'')}'));">`;
+    return `<span class="ph-ico" data-cat="${catOf(it.name||'')}"></span>`;
+  }
+
   const grid = $('grid');
   if(!list.length){ grid.innerHTML = '<div class="empty">这个价位段没有命中，放宽价差试试</div>'; return; }
   grid.innerHTML = list.map(it => {
@@ -435,7 +462,7 @@ function renderGrid(){
     const gap = (anchor && it.price != null) ? it.price - anchor : null;
     const gapTag = gap == null ? '' : `<span class="tag ${Math.abs(gap)<=anchor*0.15?'g':'o'}">${gap>0?'+':''}${gap.toFixed(0)}</span>`;
     return `<div class="item ${t?'picked':''}">
-      <div class="thumb"><img src="${it.img}" alt="${it.name}" loading="lazy"></div>
+      <div class="thumb">${thumbOf(it)}</div>
       <div class="body">
         <div class="nm">${it.name}</div>
         <div class="meta">
